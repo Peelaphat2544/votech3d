@@ -1,8 +1,9 @@
 import { supabase } from './supabase';
 import type { BookingOption } from '../types/database';
 
-const BUCKET = '3d-models';
+const LEGACY_BUCKET = '3d-models';
 export const MAX_UPLOAD_FILE_SIZE_BYTES = 25 * 1024 * 1024; // 25 MB
+export const ALLOWED_SLICER_IMAGE_EXTS = ['png', 'jpg', 'jpeg', 'webp'] as const;
 
 export interface DriveUploadMetadata {
   studentName: string;
@@ -13,6 +14,7 @@ export interface DriveUploadMetadata {
 export interface DriveUploadResult {
   fileId: string;
   fileUrl: string;
+  rollbackToken?: string;
 }
 
 export function sanitizeFileSegment(value: string, fallback = 'item'): string {
@@ -73,6 +75,10 @@ export function validateBookingFiles(
     if (slicerImage.size > MAX_UPLOAD_FILE_SIZE_BYTES) {
       return 'ขนาดไฟล์ภาพ Slicer ต้องไม่เกิน 25 MB';
     }
+    const slicerExt = slicerImage.name.split('.').pop()?.toLowerCase() ?? '';
+    if (!(ALLOWED_SLICER_IMAGE_EXTS as readonly string[]).includes(slicerExt)) {
+      return 'ภาพ Slicer รองรับเฉพาะ PNG, JPG หรือ WEBP';
+    }
     if (!estimatedMinutes || estimatedMinutes <= 0) {
       return 'แบบ A ต้องระบุเวลาพิมพ์เป็นนาที';
     }
@@ -120,7 +126,12 @@ export async function uploadBookingFileToDrive(
     throw new Error(serverMessage ?? `อัปโหลดไฟล์ไม่สำเร็จ: ${error.message}`);
   }
 
-  const result = data as { fileId?: string; fileUrl?: string; error?: string } | null;
+  const result = data as {
+    fileId?: string;
+    fileUrl?: string;
+    rollbackToken?: string;
+    error?: string;
+  } | null;
   if (!result?.fileId || !result?.fileUrl) {
     throw new Error(result?.error ?? 'อัปโหลดไฟล์ไปยัง Google Drive ไม่สำเร็จ');
   }
@@ -128,40 +139,21 @@ export async function uploadBookingFileToDrive(
   return {
     fileId: result.fileId,
     fileUrl: result.fileUrl,
+    rollbackToken: result.rollbackToken,
   };
 }
 
-export async function uploadBookingFile(
-  userId: string,
-  bookingId: string,
-  kind: 'model' | 'slicer',
-  file: File
-): Promise<string> {
-  const ext = file.name.split('.').pop()?.toLowerCase() ?? 'bin';
-  const path = `${userId}/${bookingId}/${kind}_${Date.now()}.${ext}`;
-  const { error } = await supabase.storage.from(BUCKET).upload(path, file, {
-    upsert: false,
-    contentType: file.type || 'application/octet-stream',
-  });
-  if (error) throw new Error(`อัปโหลดไฟล์ไม่สำเร็จ: ${error.message}`);
-  return path;
-}
-
+/**
+ * Legacy fallback for pre-Google-Drive bookings that only have Supabase Storage paths.
+ */
 export async function getSignedModelUrl(path: string, expiresInSeconds = 300): Promise<string> {
-  const { data, error } = await supabase.storage.from(BUCKET).createSignedUrl(path, expiresInSeconds);
+  const { data, error } = await supabase.storage
+    .from(LEGACY_BUCKET)
+    .createSignedUrl(path, expiresInSeconds);
   if (error || !data?.signedUrl) {
     throw new Error(error?.message ?? 'ไม่สามารถสร้างลิงก์ดาวน์โหลดได้');
   }
   return data.signedUrl;
-}
-
-export async function removeBookingFiles(paths: Array<string | null | undefined>): Promise<void> {
-  const validPaths = paths.filter((p): p is string => Boolean(p));
-  if (validPaths.length === 0) return;
-  const { error } = await supabase.storage.from(BUCKET).remove(validPaths);
-  if (error) {
-    throw new Error(`ลบไฟล์ใน Storage ไม่สำเร็จ: ${error.message}`);
-  }
 }
 
 export async function deleteBookingDriveFiles(bookingId: string): Promise<void> {
@@ -186,6 +178,24 @@ export async function deleteBookingDriveFiles(bookingId: string): Promise<void> 
   const result = data as { ok?: boolean; error?: string } | null;
   if (result && result.ok === false) {
     throw new Error(result.error ?? 'ลบไฟล์ใน Google Drive ไม่สำเร็จ');
+  }
+}
+
+export async function rollbackUploadedDriveFiles(
+  uploads: Array<Pick<DriveUploadResult, 'fileId' | 'rollbackToken'>>
+): Promise<void> {
+  const rollbackFiles = uploads.filter(
+    (u): u is { fileId: string; rollbackToken: string } =>
+      Boolean(u.fileId && u.rollbackToken)
+  );
+  if (rollbackFiles.length === 0) return;
+
+  try {
+    await supabase.functions.invoke('delete-drive-files', {
+      body: { rollbackFiles },
+    });
+  } catch {
+    // Best-effort rollback so the original booking error is surfaced clearly
   }
 }
 

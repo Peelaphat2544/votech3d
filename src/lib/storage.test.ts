@@ -69,4 +69,19 @@ describe('validateBookingFiles (25 MB Apps Script limit)', () => {
     expect(validateBookingFiles('B', gcodeFile, null, null)).toBe('แบบ B รองรับเฉพาะไฟล์ .stl เท่านั้น');
     expect(validateBookingFiles('A', objFile, img, 30)).toBe('แบบ A รองรับเฉพาะไฟล์ .stl หรือ .gcode');
   });
+
+  it('rejects unsupported slicer image extensions (e.g. .heic or .gif) to match upload-to-drive', () => {
+    const stlFile = makeMockFile('model.stl', 1024);
+    const heicImg = makeMockFile('slicer.heic', 1024, 'image/heic');
+    const gifImg = makeMockFile('slicer.gif', 1024, 'image/gif');
+    const webpImg = makeMockFile('slicer.webp', 1024, 'image/webp');
+
+    expect(validateBookingFiles('A', stlFile, heicImg, 30)).toBe(
+      'ภาพ Slicer รองรับเฉพาะ PNG, JPG หรือ WEBP'
+    );
+    expect(validateBookingFiles('A', stlFile, gifImg, 30)).toBe(
+      'ภาพ Slicer รองรับเฉพาะ PNG, JPG หรือ WEBP'
+    );
+    expect(validateBookingFiles('A', stlFile, webpImg, 30)).toBeNull();
+  });
 });

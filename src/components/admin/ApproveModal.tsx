@@ -40,10 +40,14 @@ export function ApproveModal({ booking, printers, onClose, onConfirm }: ApproveM
 
   const isStartWeekend = Boolean(startLocal) && isWeekend(startLocal);
   const parsedMins = Math.max(1, Number(minutes) || 0);
-  const previewEndIso =
-    startLocal && !isStartWeekend
-      ? calculateEndTimeIso(bangkokLocalToIso(startLocal), parsedMins, bufferMinutes)
-      : null;
+  let previewEndIso: string | null = null;
+  if (startLocal && !isStartWeekend) {
+    try {
+      previewEndIso = calculateEndTimeIso(bangkokLocalToIso(startLocal), parsedMins, bufferMinutes);
+    } catch {
+      previewEndIso = null;
+    }
+  }
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();

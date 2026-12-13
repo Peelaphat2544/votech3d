@@ -1,10 +1,12 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../../lib/supabase';
 import {
+  rollbackUploadedDriveFiles,
   sendBookingConfirmationEmail,
   uploadBookingFileToDrive,
   validateBookingFiles,
+  type DriveUploadResult,
 } from '../../lib/storage';
 import { getBangkokDateString, getNextWeekdayDateString, isWeekend } from '../../lib/schedule';
 import { useAuth } from '../../hooks/useAuth';
@@ -21,13 +23,19 @@ interface BookingFormProps {
 }
 
 export function BookingForm({ activeTerm }: BookingFormProps) {
-  const { user } = useAuth();
+  const { user, profile } = useAuth();
   const navigate = useNavigate();
 
   const [option, setOption] = useState<BookingOption>('A');
   const [studentName, setStudentName] = useState<string>(
-    (user?.user_metadata?.full_name as string | undefined) ?? ''
+    profile.fullName || (user?.user_metadata?.full_name as string | undefined) || ''
   );
+
+  useEffect(() => {
+    if (profile.fullName) {
+      setStudentName((prev) => (prev.trim() ? prev : profile.fullName));
+    }
+  }, [profile.fullName]);
   const [studentClass, setStudentClass] = useState('');
   const [projectTitle, setProjectTitle] = useState('');
   const [requestedDate, setRequestedDate] = useState<string>(() => getNextWeekdayDateString());
@@ -78,6 +86,7 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
     }
 
     setSubmitting(true);
+    const uploadedForRollback: DriveUploadResult[] = [];
     try {
       const bookingId = crypto.randomUUID();
       const uploadMeta = {
@@ -86,10 +95,15 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
         projectTitle: projectTitle.trim(),
       };
       const modelDrive = await uploadBookingFileToDrive(modelFile!, 'model', uploadMeta);
+      uploadedForRollback.push(modelDrive);
+
       const slicerDrive =
         option === 'A' && slicerImage
           ? await uploadBookingFileToDrive(slicerImage, 'slicer', uploadMeta)
           : null;
+      if (slicerDrive) {
+        uploadedForRollback.push(slicerDrive);
+      }
 
       const { data: inserted, error: insertError } = await supabase
         .from('bookings')
@@ -137,6 +151,9 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
       setModelFile(null);
       setSlicerImage(null);
     } catch (err) {
+      if (uploadedForRollback.length > 0) {
+        await rollbackUploadedDriveFiles(uploadedForRollback);
+      }
       setError(err instanceof Error ? err.message : 'เกิดข้อผิดพลาดในการส่งคำขอจอง');
     } finally {
       setSubmitting(false);
@@ -281,8 +298,8 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
           {option === 'A' && (
             <FileDropzone
               label="ภาพหน้าจอ Slicer *"
-              accept="image/*"
-              helperText="เลือกภาพ PNG หรือ JPG สูงสุด 25 MB"
+              accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp"
+              helperText="เลือกภาพ PNG, JPG หรือ WEBP สูงสุด 25 MB"
               file={slicerImage}
               onChange={setSlicerImage}
             />

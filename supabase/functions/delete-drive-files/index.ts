@@ -16,6 +16,107 @@ function jsonResponse(body: Record<string, unknown>, status: number): Response {
   });
 }
 
+function timingSafeEqual(a: string, b: string): boolean {
+  const encoder = new TextEncoder();
+  const aBytes = encoder.encode(a);
+  const bBytes = encoder.encode(b);
+  const maxLen = Math.max(aBytes.length, bBytes.length);
+  let diff = aBytes.length ^ bBytes.length;
+  for (let i = 0; i < maxLen; i++) {
+    diff |= (aBytes[i] ?? 0) ^ (bBytes[i] ?? 0);
+  }
+  return diff === 0;
+}
+
+async function verifyRollbackToken(
+  secret: string,
+  userId: string,
+  fileId: string,
+  token: string
+): Promise<boolean> {
+  const dotIdx = token.indexOf('.');
+  if (dotIdx <= 0) return false;
+  const expiresAtMs = Number(token.slice(0, dotIdx));
+  const providedHex = token.slice(dotIdx + 1);
+  if (!Number.isFinite(expiresAtMs) || Date.now() > expiresAtMs || !providedHex) {
+    return false;
+  }
+
+  const encoder = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    'raw',
+    encoder.encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  const message = `${userId}:${fileId}:${expiresAtMs}`;
+  const sig = new Uint8Array(await crypto.subtle.sign('HMAC', key, encoder.encode(message)));
+  const expectedHex = Array.from(sig, (b) => b.toString(16).padStart(2, '0')).join('');
+  return timingSafeEqual(providedHex, expectedHex);
+}
+
+async function trashFilesInAppsScript(
+  appsScriptUrl: string,
+  appsScriptSecret: string,
+  fileIds: string[],
+  contextId: string
+): Promise<
+  | { ok: true; deletedCount: number; skippedCount: number }
+  | { ok: false; status: number; error: string }
+> {
+  try {
+    const gasRes = await fetch(appsScriptUrl, {
+      method: 'POST',
+      redirect: 'follow',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'delete',
+        secret: appsScriptSecret,
+        fileIds,
+      }),
+    });
+
+    const rawText = await gasRes.text();
+    let parsed: {
+      ok?: boolean;
+      deleted?: string[];
+      skipped?: Array<{ fileId: string; reason: string }>;
+      error?: string;
+    } | null = null;
+    try {
+      parsed = JSON.parse(rawText);
+    } catch {
+      parsed = null;
+    }
+
+    if (!gasRes.ok || !parsed?.ok) {
+      console.error('[delete-drive-files] Apps Script delete failed', {
+        status: gasRes.status,
+        contextId,
+        error: parsed?.error ?? rawText.slice(0, 300),
+      });
+      return { ok: false, status: 502, error: 'ลบไฟล์ใน Google Drive ไม่สำเร็จ' };
+    }
+
+    return {
+      ok: true,
+      deletedCount: Array.isArray(parsed.deleted) ? parsed.deleted.length : 0,
+      skippedCount: Array.isArray(parsed.skipped) ? parsed.skipped.length : 0,
+    };
+  } catch (err) {
+    console.error('[delete-drive-files] Unexpected error calling Apps Script', {
+      contextId,
+      message: err instanceof Error ? err.message : String(err),
+    });
+    return {
+      ok: false,
+      status: 502,
+      error: 'ไม่สามารถเชื่อมต่อบริการลบไฟล์ Google Drive ได้',
+    };
+  }
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { status: 204, headers: CORS_HEADERS });
@@ -57,14 +158,64 @@ Deno.serve(async (req: Request) => {
     return jsonResponse({ error: 'อนุญาตเฉพาะบัญชี @psuwit.ac.th เท่านั้น' }, 403);
   }
 
-  let bookingId = '';
+  let body: {
+    bookingId?: string;
+    rollbackFiles?: Array<{ fileId?: string; rollbackToken?: string }>;
+  };
   try {
-    const body = (await req.json()) as { bookingId?: string };
-    bookingId = String(body?.bookingId ?? '').trim();
+    body = await req.json();
   } catch {
     return jsonResponse({ error: 'Invalid JSON payload' }, 400);
   }
 
+  // Mode A: Rollback orphaned uploads from a failed submission using HMAC-signed tokens
+  if (Array.isArray(body?.rollbackFiles) && body.rollbackFiles.length > 0) {
+    if (!appsScriptUrl || !appsScriptSecret) {
+      return jsonResponse({ error: 'Google Apps Script cleanup service is not configured' }, 500);
+    }
+
+    const verifiedIds: string[] = [];
+    for (const entry of body.rollbackFiles.slice(0, 4)) {
+      const fileId = String(entry?.fileId ?? '').trim();
+      const rollbackToken = String(entry?.rollbackToken ?? '').trim();
+      if (!fileId || !rollbackToken) continue;
+      const valid = await verifyRollbackToken(
+        appsScriptSecret,
+        userData.user.id,
+        fileId,
+        rollbackToken
+      );
+      if (valid) {
+        verifiedIds.push(fileId);
+      }
+    }
+
+    if (verifiedIds.length === 0) {
+      return jsonResponse({ error: 'โทเค็นสำหรับยกเลิกไฟล์ไม่ถูกต้องหรือหมดอายุ' }, 403);
+    }
+
+    const result = await trashFilesInAppsScript(
+      appsScriptUrl,
+      appsScriptSecret,
+      verifiedIds,
+      `rollback:${userData.user.id}`
+    );
+    if (!result.ok) {
+      return jsonResponse({ error: result.error }, result.status);
+    }
+
+    return jsonResponse(
+      {
+        ok: true,
+        deletedCount: result.deletedCount,
+        skippedCount: result.skippedCount,
+      },
+      200
+    );
+  }
+
+  // Mode B: Delete Drive & legacy Storage files for an existing booking row
+  const bookingId = String(body?.bookingId ?? '').trim();
   if (!bookingId) {
     return jsonResponse({ error: 'Missing bookingId' }, 400);
   }
@@ -99,57 +250,25 @@ Deno.serve(async (req: Request) => {
     .map((id) => (typeof id === 'string' ? id.trim() : ''))
     .filter(Boolean);
 
-  let deletedDriveIds: string[] = [];
-  let skippedDriveIds: Array<{ fileId: string; reason: string }> = [];
+  let deletedCount = 0;
+  let skippedCount = 0;
 
   if (driveFileIds.length > 0) {
     if (!appsScriptUrl || !appsScriptSecret) {
       return jsonResponse({ error: 'Google Apps Script cleanup service is not configured' }, 500);
     }
 
-    try {
-      const gasRes = await fetch(appsScriptUrl, {
-        method: 'POST',
-        redirect: 'follow',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'delete',
-          secret: appsScriptSecret,
-          fileIds: driveFileIds,
-        }),
-      });
-
-      const rawText = await gasRes.text();
-      let parsed: {
-        ok?: boolean;
-        deleted?: string[];
-        skipped?: Array<{ fileId: string; reason: string }>;
-        error?: string;
-      } | null = null;
-      try {
-        parsed = JSON.parse(rawText);
-      } catch {
-        parsed = null;
-      }
-
-      if (!gasRes.ok || !parsed?.ok) {
-        console.error('[delete-drive-files] Apps Script delete failed', {
-          status: gasRes.status,
-          bookingId,
-          error: parsed?.error ?? rawText.slice(0, 300),
-        });
-        return jsonResponse({ error: 'ลบไฟล์ใน Google Drive ไม่สำเร็จ' }, 502);
-      }
-
-      deletedDriveIds = Array.isArray(parsed.deleted) ? parsed.deleted : [];
-      skippedDriveIds = Array.isArray(parsed.skipped) ? parsed.skipped : [];
-    } catch (err) {
-      console.error('[delete-drive-files] Unexpected error calling Apps Script', {
-        bookingId,
-        message: err instanceof Error ? err.message : String(err),
-      });
-      return jsonResponse({ error: 'ไม่สามารถเชื่อมต่อบริการลบไฟล์ Google Drive ได้' }, 502);
+    const result = await trashFilesInAppsScript(
+      appsScriptUrl,
+      appsScriptSecret,
+      driveFileIds,
+      bookingId
+    );
+    if (!result.ok) {
+      return jsonResponse({ error: result.error }, result.status);
     }
+    deletedCount = result.deletedCount;
+    skippedCount = result.skippedCount;
   }
 
   // Also remove any legacy Storage files if present
@@ -188,12 +307,5 @@ Deno.serve(async (req: Request) => {
     return jsonResponse({ error: 'อัปเดตสถานะการลบไฟล์ไม่สำเร็จ' }, 500);
   }
 
-  return jsonResponse(
-    {
-      ok: true,
-      deletedCount: deletedDriveIds.length,
-      skippedCount: skippedDriveIds.length,
-    },
-    200
-  );
+  return jsonResponse({ ok: true, deletedCount, skippedCount }, 200);
 });

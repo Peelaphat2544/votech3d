@@ -83,6 +83,26 @@ function uint8ArrayToBase64(bytes: Uint8Array): string {
   return parts.join('');
 }
 
+async function signRollbackToken(
+  secret: string,
+  userId: string,
+  fileId: string,
+  expiresAtMs: number
+): Promise<string> {
+  const encoder = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    'raw',
+    encoder.encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  const message = `${userId}:${fileId}:${expiresAtMs}`;
+  const sig = new Uint8Array(await crypto.subtle.sign('HMAC', key, encoder.encode(message)));
+  const hex = Array.from(sig, (b) => b.toString(16).padStart(2, '0')).join('');
+  return `${expiresAtMs}.${hex}`;
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { status: 204, headers: CORS_HEADERS });
@@ -222,11 +242,19 @@ Deno.serve(async (req: Request) => {
       );
     }
 
+    const rollbackToken = await signRollbackToken(
+      appsScriptSecret,
+      userData.user.id,
+      parsed.fileId,
+      Date.now() + 15 * 60 * 1000
+    );
+
     return jsonResponse(
       {
         fileId: parsed.fileId,
         fileUrl: parsed.fileUrl,
         fileName,
+        rollbackToken,
       },
       200
     );
