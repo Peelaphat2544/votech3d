@@ -21,6 +21,21 @@ function jsonResponse(body: Record<string, unknown>, status: number): Response {
   });
 }
 
+async function cancelBodyAndJson(
+  req: Request,
+  body: Record<string, unknown>,
+  status: number
+): Promise<Response> {
+  if (req.body && !req.bodyUsed) {
+    try {
+      await req.body.cancel();
+    } catch {
+      // Ignore stream cancel errors
+    }
+  }
+  return jsonResponse(body, status);
+}
+
 function getSupabaseAuthKey(): string | null {
   const anon = Deno.env.get('SUPABASE_ANON_KEY')?.trim();
   if (anon) return anon;
@@ -65,20 +80,17 @@ function formatDriveFileName(
 }
 
 /**
- * Chunked Base64 encoder (chunk size is a multiple of 3 so intermediate chunks
- * never emit '=' padding and 25 MB buffers never hit call-stack limits).
+ * Fast chunked Base64 encoder (chunk size is a multiple of 3 and safely below
+ * V8 argument limits so 25 MB files encode within Supabase Edge CPU limits).
  */
 function uint8ArrayToBase64(bytes: Uint8Array): string {
-  const CHUNK_SIZE = 32_766; // 3 * 10_922
+  const CHUNK_SIZE = 24_576; // 3 * 8_192
   const parts: string[] = [];
 
   for (let offset = 0; offset < bytes.length; offset += CHUNK_SIZE) {
     const end = Math.min(offset + CHUNK_SIZE, bytes.length);
-    let binary = '';
-    for (let i = offset; i < end; i++) {
-      binary += String.fromCharCode(bytes[i]);
-    }
-    parts.push(btoa(binary));
+    const chunk = bytes.subarray(offset, end);
+    parts.push(btoa(String.fromCharCode(...chunk)));
   }
 
   return parts.join('');
@@ -110,7 +122,7 @@ Deno.serve(async (req: Request) => {
   }
 
   if (req.method !== 'POST') {
-    return jsonResponse({ error: 'Method Not Allowed' }, 405);
+    return await cancelBodyAndJson(req, { error: 'Method Not Allowed' }, 405);
   }
 
   const supabaseUrl = Deno.env.get('SUPABASE_URL')?.trim();
@@ -120,12 +132,16 @@ Deno.serve(async (req: Request) => {
 
   if (!supabaseUrl || !authKey) {
     console.error('[upload-to-drive] Missing SUPABASE_URL or auth API key');
-    return jsonResponse({ error: 'Server authentication is not configured' }, 500);
+    return await cancelBodyAndJson(req, { error: 'Server authentication is not configured' }, 500);
   }
 
   if (!appsScriptUrl || !appsScriptSecret) {
     console.error('[upload-to-drive] Missing GOOGLE_APPS_SCRIPT_URL or APPS_SCRIPT_SECRET');
-    return jsonResponse({ error: 'Google Drive upload service is not configured' }, 500);
+    return await cancelBodyAndJson(
+      req,
+      { error: 'Google Drive upload service is not configured' },
+      500
+    );
   }
 
   const authHeader = req.headers.get('authorization') ?? '';
@@ -134,7 +150,7 @@ Deno.serve(async (req: Request) => {
     : '';
 
   if (!token) {
-    return jsonResponse({ error: 'กรุณาเข้าสู่ระบบก่อนอัปโหลดไฟล์' }, 401);
+    return await cancelBodyAndJson(req, { error: 'กรุณาเข้าสู่ระบบก่อนอัปโหลดไฟล์' }, 401);
   }
 
   const supabase = createClient(supabaseUrl, authKey, {
@@ -143,12 +159,12 @@ Deno.serve(async (req: Request) => {
 
   const { data: userData, error: userErr } = await supabase.auth.getUser(token);
   if (userErr || !userData?.user) {
-    return jsonResponse({ error: 'เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่' }, 401);
+    return await cancelBodyAndJson(req, { error: 'เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่' }, 401);
   }
 
   const email = (userData.user.email ?? '').toLowerCase();
   if (!email.endsWith('@psuwit.ac.th')) {
-    return jsonResponse({ error: 'อนุญาตเฉพาะบัญชี @psuwit.ac.th เท่านั้น' }, 403);
+    return await cancelBodyAndJson(req, { error: 'อนุญาตเฉพาะบัญชี @psuwit.ac.th เท่านั้น' }, 403);
   }
 
   let formData: FormData;
@@ -215,6 +231,7 @@ Deno.serve(async (req: Request) => {
     const gasRes = await fetch(appsScriptUrl, {
       method: 'POST',
       redirect: 'follow',
+      signal: AbortSignal.timeout(90_000),
       headers: {
         'Content-Type': 'application/json',
       },
@@ -264,9 +281,15 @@ Deno.serve(async (req: Request) => {
       200
     );
   } catch (err) {
+    const isTimeout =
+      err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
     console.error('[upload-to-drive] Unexpected upload error', {
+      name: err instanceof Error ? err.name : 'Unknown',
       message: err instanceof Error ? err.message : String(err),
     });
+    if (isTimeout) {
+      return jsonResponse({ error: 'Google Drive ตอบสนองช้ากว่าปกติ กรุณาลองใหม่อีกครั้ง' }, 504);
+    }
     return jsonResponse({ error: 'ไม่สามารถเชื่อมต่อบริการจัดเก็บไฟล์ได้' }, 502);
   }
 });

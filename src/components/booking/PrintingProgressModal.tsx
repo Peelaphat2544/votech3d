@@ -10,6 +10,8 @@ export interface PrintingProgressModalProps {
   projectTitle?: string;
   errorMessage?: string | null;
   onCloseError?: () => void;
+  errorActionLabel?: string;
+  onErrorAction?: () => void;
 }
 
 interface ProgressStep {
@@ -37,6 +39,8 @@ export function PrintingProgressModal({
   projectTitle,
   errorMessage,
   onCloseError,
+  errorActionLabel,
+  onErrorAction,
 }: PrintingProgressModalProps) {
   const uid = useId().replace(/:/g, '');
   const titleId = `printing-progress-title-${uid}`;
@@ -438,16 +442,35 @@ export function PrintingProgressModal({
             </div>
 
             <p className="text-center text-xs text-slate-500">
-              ข้อมูลที่กรอกไว้ทั้งหมดยังอยู่ครบ สามารถปิดหน้าต่างนี้แล้วลองส่งใหม่ได้ทันที
+              ข้อมูลที่กรอกไว้ทั้งหมดยังอยู่ครบ สามารถลองดำเนินการใหม่ได้ทันที
             </p>
 
-            <button
-              type="button"
-              onClick={onCloseError}
-              className="lab-btn-primary inline-flex min-h-[46px] w-full items-center justify-center rounded-xl px-5 py-2.5 text-sm font-semibold"
-            >
-              ปิดและลองใหม่
-            </button>
+            {errorActionLabel && onErrorAction ? (
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <button
+                  type="button"
+                  onClick={onCloseError}
+                  className="lab-btn-secondary inline-flex min-h-[46px] w-full items-center justify-center rounded-xl px-4 py-2.5 text-sm font-semibold"
+                >
+                  ปิดหน้าต่าง
+                </button>
+                <button
+                  type="button"
+                  onClick={onErrorAction}
+                  className="lab-btn-primary inline-flex min-h-[46px] w-full items-center justify-center rounded-xl px-4 py-2.5 text-sm font-semibold"
+                >
+                  {errorActionLabel}
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={onCloseError}
+                className="lab-btn-primary inline-flex min-h-[46px] w-full items-center justify-center rounded-xl px-5 py-2.5 text-sm font-semibold"
+              >
+                ปิดและลองใหม่
+              </button>
+            )}
           </div>
         ) : (
           <>

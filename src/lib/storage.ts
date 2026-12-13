@@ -185,6 +185,13 @@ function parseUploadJsonResponse(rawText: string): {
   }
 }
 
+export class SessionExpiredError extends Error {
+  constructor(message = 'เซสชันการเข้าสู่ระบบหมดอายุ กรุณาเข้าสู่ระบบใหม่') {
+    super(message);
+    this.name = 'SessionExpiredError';
+  }
+}
+
 class XhrNetworkUploadError extends Error {
   readonly status: number;
 
@@ -198,24 +205,41 @@ class XhrNetworkUploadError extends Error {
 export async function getFreshUploadAccessToken(): Promise<string> {
   const { data: sessionData, error: sessionErr } = await supabase.auth.getSession();
   if (sessionErr) {
-    throw new Error('อัปโหลดไม่สำเร็จ: ตรวจสอบเซสชันไม่สำเร็จ กรุณาเข้าสู่ระบบใหม่');
+    throw new SessionExpiredError('เซสชันการเข้าสู่ระบบไม่สมบูรณ์ กรุณาเข้าสู่ระบบใหม่');
   }
 
   let session = sessionData.session;
   const nowSec = Math.floor(Date.now() / 1000);
-  if (session?.expires_at && session.expires_at - nowSec < 60) {
+  if (!session?.access_token || (session.expires_at && session.expires_at - nowSec < 60)) {
     const { data: refreshed } = await supabase.auth.refreshSession();
     if (refreshed.session?.access_token) {
       session = refreshed.session;
     }
   }
 
-  const token = session?.access_token?.trim();
+  let token = session?.access_token?.trim();
   if (!token) {
-    throw new Error('อัปโหลดไม่สำเร็จ HTTP 401: เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่');
+    throw new SessionExpiredError();
   }
 
-  return token;
+  // Verify the session is still alive on Supabase Auth (catches revoked/deleted sessions like session_not_found
+  // BEFORE streaming megabytes to upload-to-drive).
+  const { data: userCheck, error: userCheckErr } = await supabase.auth.getUser(token);
+  if (!userCheckErr && userCheck?.user) {
+    return token;
+  }
+
+  // Attempt one session refresh if the current access token was rejected by GoTrue
+  const { data: retryRefresh } = await supabase.auth.refreshSession();
+  token = retryRefresh.session?.access_token?.trim();
+  if (token) {
+    const { data: retryUser, error: retryErr } = await supabase.auth.getUser(token);
+    if (!retryErr && retryUser?.user) {
+      return token;
+    }
+  }
+
+  throw new SessionExpiredError();
 }
 
 function executeUploadXhr(

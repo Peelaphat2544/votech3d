@@ -8,12 +8,14 @@ import {
   mapUploadBytesToProgress,
   rollbackUploadedDriveFiles,
   sendBookingConfirmationEmail,
+  SessionExpiredError,
   stepAsymptoticProgress,
   uploadBookingFileToDrive,
   validateBookingFiles,
   validateSingleBookingFile,
   type DriveUploadResult,
 } from '../../lib/storage';
+import { signInWithGooglePsuwit } from '../../lib/auth';
 import {
   clearBookingDraft,
   isLineInAppBrowser,
@@ -41,6 +43,7 @@ interface SubmissionProgressState {
   statusText: string;
   transferDetail?: string;
   errorMessage?: string | null;
+  requiresReauth?: boolean;
 }
 
 const INITIAL_PROGRESS_STATE: SubmissionProgressState = {
@@ -48,6 +51,7 @@ const INITIAL_PROGRESS_STATE: SubmissionProgressState = {
   progress: 0,
   statusText: '',
   errorMessage: null,
+  requiresReauth: false,
 };
 
 const PROGRESS_TEXT = {
@@ -452,12 +456,17 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
       }
       if (!isMountedRef.current) return;
       const message = err instanceof Error ? err.message : 'เกิดข้อผิดพลาดในการส่งคำขอจอง';
+      const requiresReauth =
+        err instanceof SessionExpiredError ||
+        message.includes('HTTP 401') ||
+        message.includes('เซสชัน');
       setError(message);
       setProgressState((prev) => ({
         isOpen: true,
         progress: prev.progress,
         statusText: 'ไม่สามารถส่งคำขอจองได้',
         errorMessage: message,
+        requiresReauth,
       }));
     } finally {
       stopAsymptoticProgress();
@@ -656,6 +665,14 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
         projectTitle={projectTitle}
         errorMessage={progressState.errorMessage}
         onCloseError={() => setProgressState(INITIAL_PROGRESS_STATE)}
+        errorActionLabel={progressState.requiresReauth ? 'เข้าสู่ระบบใหม่' : undefined}
+        onErrorAction={
+          progressState.requiresReauth
+            ? () => {
+                void signInWithGooglePsuwit();
+              }
+            : undefined
+        }
       />
 
       {confirmation && (
