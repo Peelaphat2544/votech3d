@@ -644,3 +644,61 @@ export function MailCheckIcon({ className, ...props }: SVGProps<SVGSVGElement>) 
     </svg>
   );
 }
+
+/**
+ * AlertTriangleIcon — Kubai 24x24 Line-Duotone Warning Badge
+ */
+export function AlertTriangleIcon({ className, ...props }: SVGProps<SVGSVGElement>) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.75}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={mergeClass('kubai-icon', className)}
+      {...props}
+    >
+      <path
+        d="M10.3 4.8 3.6 16.5a2 2 0 0 0 1.7 3h13.4a2 2 0 0 0 1.7-3L13.7 4.8a2 2 0 0 0-3.4 0Z"
+        fill="currentColor"
+        fillOpacity="0.14"
+        className="kubai-part kubai-pop"
+      />
+      <path d="M12 9.5v4.2" />
+      <circle cx="12" cy="16.6" r="0.9" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
+/**
+ * SpinnerIcon — Lightweight 24x24 Inline SVG Loading Indicator
+ */
+export function SpinnerIcon({ className, ...props }: SVGProps<SVGSVGElement>) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      aria-hidden="true"
+      className={mergeClass('animate-spin', className)}
+      {...props}
+    >
+      <circle
+        cx="12"
+        cy="12"
+        r="9"
+        stroke="currentColor"
+        strokeWidth="2.5"
+        strokeOpacity="0.25"
+      />
+      <path
+        d="M21 12a9 9 0 0 0-9-9"
+        stroke="currentColor"
+        strokeWidth="2.5"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}

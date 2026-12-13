@@ -2,6 +2,12 @@ import { useState, type FormEvent } from 'react';
 import { supabase } from '../../lib/supabase';
 import type { AcademicTerm } from '../../types/database';
 import { CalendarIcon, TrashIcon } from '../icons/SvgIcons';
+import { ConfirmModal } from '../ui/ConfirmModal';
+
+type TermConfirmAction =
+  | { type: 'delete'; term: AcademicTerm }
+  | { type: 'activate'; term: AcademicTerm }
+  | null;
 
 interface TermManagerPanelProps {
   terms: AcademicTerm[];
@@ -13,6 +19,8 @@ export function TermManagerPanel({ terms, onRefresh }: TermManagerPanelProps) {
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [saving, setSaving] = useState(false);
+  const [actionBusy, setActionBusy] = useState(false);
+  const [confirmAction, setConfirmAction] = useState<TermConfirmAction>(null);
   const [error, setError] = useState<string | null>(null);
 
   async function handleCreate(e: FormEvent) {
@@ -36,18 +44,35 @@ export function TermManagerPanel({ terms, onRefresh }: TermManagerPanelProps) {
     await onRefresh();
   }
 
-  async function handleSetActive(termId: string) {
-    await supabase.rpc('set_active_term', { target_term_id: termId });
-    await onRefresh();
-  }
-
-  async function handleDelete(termId: string) {
-    const { error: err } = await supabase.from('academic_terms').delete().eq('id', termId);
-    if (err) {
-      setError('ไม่สามารถลบภาคเรียนที่มีประวัติการจองแล้วได้');
-      return;
+  async function handleConfirmTermAction() {
+    if (!confirmAction) return;
+    setError(null);
+    setActionBusy(true);
+    try {
+      if (confirmAction.type === 'activate') {
+        const { error: err } = await supabase.rpc('set_active_term', {
+          target_term_id: confirmAction.term.id,
+        });
+        if (err) {
+          setError(err.message);
+          return;
+        }
+        await onRefresh();
+      } else {
+        const { error: err } = await supabase
+          .from('academic_terms')
+          .delete()
+          .eq('id', confirmAction.term.id);
+        if (err) {
+          setError('ไม่สามารถลบภาคเรียนที่มีประวัติการจองแล้วได้');
+          return;
+        }
+        await onRefresh();
+      }
+    } finally {
+      setActionBusy(false);
+      setConfirmAction(null);
     }
-    await onRefresh();
   }
 
   return (
@@ -118,16 +143,18 @@ export function TermManagerPanel({ terms, onRefresh }: TermManagerPanelProps) {
               {!t.is_active && (
                 <button
                   type="button"
-                  onClick={() => handleSetActive(t.id)}
-                  className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-blue-200 bg-blue-50 px-3.5 py-2 text-xs font-semibold text-blue-700 transition hover:bg-blue-100"
+                  disabled={actionBusy}
+                  onClick={() => setConfirmAction({ type: 'activate', term: t })}
+                  className="inline-flex min-h-[44px] items-center justify-center rounded-xl border border-blue-200 bg-blue-50 px-3.5 py-2 text-xs font-semibold text-blue-700 transition hover:bg-blue-100 disabled:opacity-50"
                 >
                   เปิดใช้งาน
                 </button>
               )}
               <button
                 type="button"
-                onClick={() => handleDelete(t.id)}
-                className="group flex h-11 w-11 items-center justify-center rounded-xl border border-slate-200 text-rose-600 transition hover:border-rose-200 hover:bg-rose-50"
+                disabled={actionBusy}
+                onClick={() => setConfirmAction({ type: 'delete', term: t })}
+                className="group flex h-11 w-11 items-center justify-center rounded-xl border border-slate-200 text-rose-600 transition hover:border-rose-200 hover:bg-rose-50 disabled:opacity-50"
                 title="ลบภาคเรียน"
               >
                 <TrashIcon className="h-4 w-4" />
@@ -136,6 +163,27 @@ export function TermManagerPanel({ terms, onRefresh }: TermManagerPanelProps) {
           </div>
         ))}
       </div>
+
+      <ConfirmModal
+        isOpen={Boolean(confirmAction)}
+        title={
+          confirmAction?.type === 'activate'
+            ? 'ยืนยันเปลี่ยนภาคเรียนที่ใช้งาน'
+            : 'ยืนยันลบภาคเรียน'
+        }
+        message={
+          confirmAction
+            ? confirmAction.type === 'activate'
+              ? `ต้องการตั้ง "${confirmAction.term.name}" เป็นภาคเรียนปัจจุบันใช่หรือไม่`
+              : `ต้องการลบ "${confirmAction.term.name}" อย่างถาวรใช่หรือไม่ หากมีประวัติการจองในภาคเรียนนี้ ระบบจะไม่อนุญาตให้ลบ`
+            : ''
+        }
+        confirmLabel={confirmAction?.type === 'activate' ? 'เปิดใช้งาน' : 'ลบภาคเรียน'}
+        variant={confirmAction?.type === 'activate' ? 'primary' : 'danger'}
+        isLoading={actionBusy}
+        onConfirm={handleConfirmTermAction}
+        onCancel={() => setConfirmAction(null)}
+      />
     </div>
   );
 }

@@ -4,34 +4,36 @@ import { CheckCircleIcon } from '../icons/SvgIcons';
 
 interface VerifyPickupModalProps {
   booking: Booking;
+  externalError?: string | null;
+  onClearExternalError?: () => void;
   onClose: () => void;
-  onConfirm: (code: string, forceOverride: boolean) => Promise<void>;
+  onRequestConfirm: (code: string, forceOverride: boolean) => void;
 }
 
-export function VerifyPickupModal({ booking, onClose, onConfirm }: VerifyPickupModalProps) {
+export function VerifyPickupModal({
+  booking,
+  externalError,
+  onClearExternalError,
+  onClose,
+  onRequestConfirm,
+}: VerifyPickupModalProps) {
   const [code, setCode] = useState('');
   const [forceOverride, setForceOverride] = useState(false);
-  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function handleSubmit(e: FormEvent) {
+  const displayError = error || externalError;
+
+  function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError(null);
+    onClearExternalError?.();
 
     if (!forceOverride && !code.trim()) {
       setError('กรุณากรอกรหัสยืนยันรับชิ้นงานจากนักเรียน');
       return;
     }
 
-    setSaving(true);
-    try {
-      await onConfirm(code.trim(), forceOverride);
-      onClose();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'รหัสยืนยันรับชิ้นงานไม่ถูกต้อง');
-    } finally {
-      setSaving(false);
-    }
+    onRequestConfirm(code.trim(), forceOverride);
   }
 
   return (
@@ -49,9 +51,9 @@ export function VerifyPickupModal({ booking, onClose, onConfirm }: VerifyPickupM
           </p>
         </div>
 
-        {error && (
+        {displayError && (
           <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700">
-            {error}
+            {displayError}
           </div>
         )}
 
@@ -64,7 +66,11 @@ export function VerifyPickupModal({ booking, onClose, onConfirm }: VerifyPickupM
             autoFocus
             disabled={forceOverride}
             value={code}
-            onChange={(e) => setCode(e.target.value.toUpperCase())}
+            onChange={(e) => {
+              setCode(e.target.value.toUpperCase());
+              setError(null);
+              onClearExternalError?.();
+            }}
             placeholder="เช่น K7M9P2"
             className="lab-input num-tabular px-3.5 py-2.5 text-base font-bold tracking-[0.16em] uppercase disabled:opacity-50 sm:text-sm"
           />
@@ -80,6 +86,7 @@ export function VerifyPickupModal({ booking, onClose, onConfirm }: VerifyPickupM
             onChange={(e) => {
               setForceOverride(e.target.checked);
               setError(null);
+              onClearExternalError?.();
             }}
             className="h-4 w-4 rounded border-slate-300 text-blue-600"
           />
@@ -96,11 +103,11 @@ export function VerifyPickupModal({ booking, onClose, onConfirm }: VerifyPickupM
           </button>
           <button
             type="submit"
-            disabled={saving || (!forceOverride && !code.trim())}
+            disabled={!forceOverride && !code.trim()}
             className="lab-btn-primary inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl px-5 py-2 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-50"
           >
             <CheckCircleIcon className="h-4 w-4" />
-            <span>{saving ? 'กำลังยืนยัน...' : 'ยืนยันปิดงาน'}</span>
+            <span>ปิดงาน</span>
           </button>
         </div>
       </form>

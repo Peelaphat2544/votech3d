@@ -1,9 +1,19 @@
-import { supabase } from './supabase';
+import { SUPABASE_ANON_KEY, SUPABASE_URL, supabase } from './supabase';
 import type { BookingOption } from '../types/database';
 
 const LEGACY_BUCKET = '3d-models';
 export const MAX_UPLOAD_FILE_SIZE_BYTES = 25 * 1024 * 1024; // 25 MB
 export const ALLOWED_SLICER_IMAGE_EXTS = ['png', 'jpg', 'jpeg', 'webp'] as const;
+export const UPLOAD_TIMEOUT_MS = 180_000; // 3 minutes for large files + Apps Script Drive save
+
+export const BOOKING_PROGRESS_RANGES = {
+  PREPARE_END: 15,
+  UPLOAD_START: 15,
+  UPLOAD_END: 70,
+  DRIVE_END: 88,
+  SAVE_END: 96,
+  DONE: 100,
+} as const;
 
 export interface DriveUploadMetadata {
   studentName: string;
@@ -15,6 +25,54 @@ export interface DriveUploadResult {
   fileId: string;
   fileUrl: string;
   rollbackToken?: string;
+}
+
+export interface DriveUploadProgressEvent {
+  loaded: number;
+  total: number;
+  percent: number;
+}
+
+export interface DriveUploadOptions {
+  onProgress?: (progress: DriveUploadProgressEvent) => void;
+  onUploadComplete?: () => void;
+  signal?: AbortSignal;
+  timeoutMs?: number;
+  accessToken?: string;
+}
+
+export function mapUploadBytesToProgress(
+  loadedBytes: number,
+  totalBytes: number,
+  startPercent: number = BOOKING_PROGRESS_RANGES.UPLOAD_START,
+  endPercent: number = BOOKING_PROGRESS_RANGES.UPLOAD_END
+): number {
+  if (!Number.isFinite(totalBytes) || totalBytes <= 0) {
+    return startPercent;
+  }
+  const safeLoaded = Math.max(0, Number.isFinite(loadedBytes) ? loadedBytes : 0);
+  const ratio = Math.min(1, safeLoaded / totalBytes);
+  return startPercent + ratio * (endPercent - startPercent);
+}
+
+export function stepAsymptoticProgress(
+  current: number,
+  ceiling: number,
+  factor = 0.14
+): number {
+  if (current >= ceiling) return ceiling;
+  const remaining = ceiling - current;
+  const delta = Math.max(0.25, remaining * factor);
+  return Math.min(ceiling, current + delta);
+}
+
+export function formatUploadBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 KB';
+  const mb = 1024 * 1024;
+  if (bytes >= mb) {
+    return `${(bytes / mb).toFixed(1)} MB`;
+  }
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }
 
 export function sanitizeFileSegment(value: string, fallback = 'item'): string {
@@ -92,13 +150,42 @@ export function validateBookingFiles(
   return null;
 }
 
+function parseUploadJsonResponse(rawText: string): {
+  fileId?: string;
+  fileUrl?: string;
+  rollbackToken?: string;
+  error?: string;
+} | null {
+  if (!rawText) return null;
+  try {
+    return JSON.parse(rawText) as {
+      fileId?: string;
+      fileUrl?: string;
+      rollbackToken?: string;
+      error?: string;
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function uploadBookingFileToDrive(
   file: File,
   kind: 'model' | 'slicer',
-  metadata: DriveUploadMetadata
+  metadata: DriveUploadMetadata,
+  options?: DriveUploadOptions
 ): Promise<DriveUploadResult> {
   if (file.size > MAX_UPLOAD_FILE_SIZE_BYTES) {
     throw new Error('ขนาดไฟล์ต้องไม่เกิน 25 MB');
+  }
+
+  let accessToken = options?.accessToken?.trim();
+  if (!accessToken) {
+    const { data: sessionData, error: sessionErr } = await supabase.auth.getSession();
+    if (sessionErr || !sessionData.session?.access_token) {
+      throw new Error('เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่');
+    }
+    accessToken = sessionData.session.access_token;
   }
 
   const formData = new FormData();
@@ -108,39 +195,133 @@ export async function uploadBookingFileToDrive(
   formData.append('classroom', metadata.classroom.trim());
   formData.append('project_title', metadata.projectTitle.trim());
 
-  const { data, error } = await supabase.functions.invoke('upload-to-drive', {
-    body: formData,
-  });
+  const endpoint = `${SUPABASE_URL}/functions/v1/upload-to-drive`;
 
-  if (error) {
-    let serverMessage: string | null = null;
-    try {
-      const ctx = (error as { context?: Response }).context;
-      if (ctx && typeof ctx.json === 'function') {
-        const errBody = (await ctx.json()) as { error?: string };
-        if (errBody?.error) serverMessage = errBody.error;
-      }
-    } catch {
-      // ignore body parsing failure
+  return new Promise<DriveUploadResult>((resolve, reject) => {
+    if (options?.signal?.aborted) {
+      reject(new Error('ยกเลิกการอัปโหลดไฟล์แล้ว'));
+      return;
     }
-    throw new Error(serverMessage ?? `อัปโหลดไฟล์ไม่สำเร็จ: ${error.message}`);
-  }
 
-  const result = data as {
-    fileId?: string;
-    fileUrl?: string;
-    rollbackToken?: string;
-    error?: string;
-  } | null;
-  if (!result?.fileId || !result?.fileUrl) {
-    throw new Error(result?.error ?? 'อัปโหลดไฟล์ไปยัง Google Drive ไม่สำเร็จ');
-  }
+    const xhr = new XMLHttpRequest();
+    let settled = false;
+    let lastKnownTotal = Math.max(1, file.size);
+    let uploadCompletedNotified = false;
 
-  return {
-    fileId: result.fileId,
-    fileUrl: result.fileUrl,
-    rollbackToken: result.rollbackToken,
-  };
+    const cleanup = () => {
+      if (options?.signal) {
+        options.signal.removeEventListener('abort', handleAbortSignal);
+      }
+    };
+
+    const fail = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(err);
+    };
+
+    const succeed = (result: DriveUploadResult) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(result);
+    };
+
+    const handleAbortSignal = () => {
+      xhr.abort();
+    };
+
+    if (options?.signal) {
+      options.signal.addEventListener('abort', handleAbortSignal, { once: true });
+    }
+
+    xhr.open('POST', endpoint, true);
+    xhr.timeout = options?.timeoutMs ?? UPLOAD_TIMEOUT_MS;
+    xhr.responseType = 'text';
+    xhr.setRequestHeader('Authorization', `Bearer ${accessToken}`);
+    xhr.setRequestHeader('apikey', SUPABASE_ANON_KEY);
+
+    xhr.upload.onprogress = (event: ProgressEvent) => {
+      const total = event.lengthComputable && event.total > 0 ? event.total : lastKnownTotal;
+      lastKnownTotal = Math.max(lastKnownTotal, total);
+      const loaded = Math.min(Math.max(0, event.loaded), lastKnownTotal);
+      const percent = lastKnownTotal > 0 ? Math.min(100, (loaded / lastKnownTotal) * 100) : 0;
+
+      options?.onProgress?.({
+        loaded,
+        total: lastKnownTotal,
+        percent,
+      });
+    };
+
+    xhr.upload.onload = () => {
+      if (uploadCompletedNotified) return;
+      uploadCompletedNotified = true;
+      options?.onProgress?.({
+        loaded: lastKnownTotal,
+        total: lastKnownTotal,
+        percent: 100,
+      });
+      options?.onUploadComplete?.();
+    };
+
+    xhr.onload = () => {
+      if (!uploadCompletedNotified) {
+        uploadCompletedNotified = true;
+        options?.onUploadComplete?.();
+      }
+
+      const rawText = typeof xhr.responseText === 'string' ? xhr.responseText : '';
+      const result = parseUploadJsonResponse(rawText);
+
+      if (xhr.status < 200 || xhr.status >= 300) {
+        if (result?.error) {
+          fail(new Error(result.error));
+          return;
+        }
+        if (xhr.status === 413) {
+          fail(new Error('ขนาดไฟล์ต้องไม่เกิน 25 MB'));
+          return;
+        }
+        if (xhr.status === 401) {
+          fail(new Error('เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่'));
+          return;
+        }
+        fail(new Error(`อัปโหลดไฟล์ไม่สำเร็จ รหัสข้อผิดพลาด ${xhr.status}`));
+        return;
+      }
+
+      if (!result?.fileId || !result?.fileUrl) {
+        fail(new Error(result?.error ?? 'อัปโหลดไฟล์ไปยัง Google Drive ไม่สำเร็จ'));
+        return;
+      }
+
+      succeed({
+        fileId: result.fileId,
+        fileUrl: result.fileUrl,
+        rollbackToken: result.rollbackToken,
+      });
+    };
+
+    xhr.onerror = () => {
+      fail(new Error('ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์อัปโหลดไฟล์ได้ กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองใหม่'));
+    };
+
+    xhr.ontimeout = () => {
+      fail(new Error('หมดเวลาการอัปโหลดไฟล์ กรุณาลองใหม่อีกครั้ง'));
+    };
+
+    xhr.onabort = () => {
+      fail(new Error('ยกเลิกการอัปโหลดไฟล์แล้ว'));
+    };
+
+    try {
+      xhr.send(formData);
+    } catch {
+      fail(new Error('ไม่สามารถเริ่มการอัปโหลดไฟล์ได้ กรุณาลองใหม่อีกครั้ง'));
+    }
+  });
 }
 
 /**

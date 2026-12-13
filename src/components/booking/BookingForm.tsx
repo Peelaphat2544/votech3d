@@ -1,9 +1,13 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../../lib/supabase';
 import {
+  BOOKING_PROGRESS_RANGES,
+  formatUploadBytes,
+  mapUploadBytesToProgress,
   rollbackUploadedDriveFiles,
   sendBookingConfirmationEmail,
+  stepAsymptoticProgress,
   uploadBookingFileToDrive,
   validateBookingFiles,
   type DriveUploadResult,
@@ -16,10 +20,38 @@ import {
   BookingConfirmationModal,
   type BookingConfirmationData,
 } from './BookingConfirmationModal';
+import { PrintingProgressModal } from './PrintingProgressModal';
 import { CalendarIcon, FilamentSpoolIcon, SlicerLayersIcon } from '../icons/SvgIcons';
 
 interface BookingFormProps {
   activeTerm: AcademicTerm | null;
+}
+
+interface SubmissionProgressState {
+  isOpen: boolean;
+  progress: number;
+  statusText: string;
+  transferDetail?: string;
+}
+
+const INITIAL_PROGRESS_STATE: SubmissionProgressState = {
+  isOpen: false,
+  progress: 0,
+  statusText: '',
+};
+
+const PROGRESS_TEXT = {
+  PREPARE: 'กำลังเตรียมไฟล์และตรวจสอบข้อมูล',
+  UPLOAD: 'กำลังอัปโหลดไฟล์ชิ้นงาน',
+  DRIVE: 'กำลังจัดเก็บไฟล์ลง Google Drive',
+  SAVE: 'กำลังบันทึกคำขอจองคิว',
+  FINALIZE: 'กำลังสร้างรหัสยืนยันและส่งแจ้งเตือน',
+} as const;
+
+function waitMs(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    window.setTimeout(resolve, ms);
+  });
 }
 
 export function BookingForm({ activeTerm }: BookingFormProps) {
@@ -46,13 +78,85 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmation, setConfirmation] = useState<BookingConfirmationData | null>(null);
+  const [progressState, setProgressState] =
+    useState<SubmissionProgressState>(INITIAL_PROGRESS_STATE);
+
+  const submittingRef = useRef(false);
+  const isMountedRef = useRef(true);
+  const progressRef = useRef(0);
+  const asymptoticTimerRef = useRef<number | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      if (asymptoticTimerRef.current !== null) {
+        window.clearInterval(asymptoticTimerRef.current);
+        asymptoticTimerRef.current = null;
+      }
+      abortControllerRef.current?.abort();
+    };
+  }, []);
+
+  function stopAsymptoticProgress() {
+    if (asymptoticTimerRef.current !== null) {
+      window.clearInterval(asymptoticTimerRef.current);
+      asymptoticTimerRef.current = null;
+    }
+  }
+
+  function updateProgress(
+    nextPercent: number,
+    statusText: string,
+    transferDetail?: string,
+    reset = false
+  ) {
+    if (!isMountedRef.current) return;
+    const clamped = Math.max(
+      0,
+      Math.min(100, reset ? nextPercent : Math.max(progressRef.current, nextPercent))
+    );
+    progressRef.current = clamped;
+    setProgressState({
+      isOpen: true,
+      progress: clamped,
+      statusText,
+      transferDetail,
+    });
+  }
+
+  function startAsymptoticProgress(
+    ceiling: number,
+    statusText: string,
+    factor = 0.14,
+    intervalMs = 260
+  ) {
+    stopAsymptoticProgress();
+    asymptoticTimerRef.current = window.setInterval(() => {
+      if (!isMountedRef.current) {
+        stopAsymptoticProgress();
+        return;
+      }
+      const next = stepAsymptoticProgress(progressRef.current, ceiling, factor);
+      progressRef.current = next;
+      setProgressState({
+        isOpen: true,
+        progress: next,
+        statusText,
+      });
+      if (next >= ceiling) {
+        stopAsymptoticProgress();
+      }
+    }, intervalMs);
+  }
 
   const isRequestedDateWeekend = Boolean(requestedDate) && isWeekend(requestedDate);
   const minBookingDate = getBangkokDateString();
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    if (!user) return;
+    if (!user || submittingRef.current) return;
     setError(null);
 
     if (!studentName.trim() || !studentClass.trim() || !projectTitle.trim()) {
@@ -85,25 +189,129 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
       return;
     }
 
+    submittingRef.current = true;
     setSubmitting(true);
+    const abortController = new AbortController();
+    abortControllerRef.current = abortController;
+
     const uploadedForRollback: DriveUploadResult[] = [];
     try {
+      // Stage 1: 0–15% — client validation, session check & FormData preparation
+      updateProgress(4, PROGRESS_TEXT.PREPARE, undefined, true);
+
+      const { data: sessionData, error: sessionErr } = await supabase.auth.getSession();
+      const accessToken = sessionData.session?.access_token;
+      if (sessionErr || !accessToken) {
+        throw new Error('เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่');
+      }
+
       const bookingId = crypto.randomUUID();
       const uploadMeta = {
         studentName: studentName.trim(),
         classroom: studentClass.trim(),
         projectTitle: projectTitle.trim(),
       };
-      const modelDrive = await uploadBookingFileToDrive(modelFile!, 'model', uploadMeta);
-      uploadedForRollback.push(modelDrive);
 
-      const slicerDrive =
-        option === 'A' && slicerImage
-          ? await uploadBookingFileToDrive(slicerImage, 'slicer', uploadMeta)
-          : null;
-      if (slicerDrive) {
-        uploadedForRollback.push(slicerDrive);
+      const uploadQueue: Array<{ kind: 'model' | 'slicer'; file: File }> = [
+        { kind: 'model', file: modelFile! },
+      ];
+      if (option === 'A' && slicerImage) {
+        uploadQueue.push({ kind: 'slicer', file: slicerImage });
       }
+
+      updateProgress(BOOKING_PROGRESS_RANGES.PREPARE_END, PROGRESS_TEXT.PREPARE);
+      await waitMs(120);
+
+      // Stage 2: 15–70% — real XHR byte-level upload progress across model + optional slicer image
+      const trackers = uploadQueue.map((item) => ({
+        loaded: 0,
+        total: Math.max(1, item.file.size),
+        uploadDone: false,
+      }));
+      const initialTotalBytes = trackers.reduce((sum, t) => sum + t.total, 0);
+      let driveWaitPhaseStarted = false;
+
+      updateProgress(
+        BOOKING_PROGRESS_RANGES.UPLOAD_START,
+        PROGRESS_TEXT.UPLOAD,
+        `0 KB / ${formatUploadBytes(initialTotalBytes)}`
+      );
+
+      const startDriveStoragePhase = () => {
+        if (driveWaitPhaseStarted) return;
+        driveWaitPhaseStarted = true;
+        updateProgress(BOOKING_PROGRESS_RANGES.UPLOAD_END, PROGRESS_TEXT.DRIVE);
+        // Stage 3: 70–88% — smooth asymptotic progress while awaiting Edge Function / Apps Script
+        startAsymptoticProgress(87.5, PROGRESS_TEXT.DRIVE, 0.13, 280);
+      };
+
+      const uploadSettled = await Promise.allSettled(
+        uploadQueue.map((item, idx) =>
+          uploadBookingFileToDrive(item.file, item.kind, uploadMeta, {
+            accessToken,
+            signal: abortController.signal,
+            onProgress: ({ loaded, total }) => {
+              trackers[idx].loaded = loaded;
+              trackers[idx].total = Math.max(trackers[idx].total, total);
+              if (driveWaitPhaseStarted) return;
+
+              const sumLoaded = trackers.reduce((sum, t) => sum + t.loaded, 0);
+              const sumTotal = trackers.reduce((sum, t) => sum + t.total, 0);
+              const mapped = mapUploadBytesToProgress(
+                sumLoaded,
+                sumTotal,
+                BOOKING_PROGRESS_RANGES.UPLOAD_START,
+                BOOKING_PROGRESS_RANGES.UPLOAD_END
+              );
+              updateProgress(
+                mapped,
+                PROGRESS_TEXT.UPLOAD,
+                `${formatUploadBytes(sumLoaded)} / ${formatUploadBytes(sumTotal)}`
+              );
+            },
+            onUploadComplete: () => {
+              trackers[idx].uploadDone = true;
+              trackers[idx].loaded = trackers[idx].total;
+              if (trackers.every((t) => t.uploadDone)) {
+                startDriveStoragePhase();
+              }
+            },
+          })
+        )
+      );
+
+      stopAsymptoticProgress();
+
+      let modelDrive: DriveUploadResult | null = null;
+      let slicerDrive: DriveUploadResult | null = null;
+      let firstUploadError: Error | null = null;
+
+      for (let idx = 0; idx < uploadSettled.length; idx += 1) {
+        const outcome = uploadSettled[idx];
+        if (outcome.status === 'fulfilled') {
+          uploadedForRollback.push(outcome.value);
+          if (uploadQueue[idx].kind === 'model') {
+            modelDrive = outcome.value;
+          } else {
+            slicerDrive = outcome.value;
+          }
+        } else if (!firstUploadError) {
+          firstUploadError =
+            outcome.reason instanceof Error
+              ? outcome.reason
+              : new Error('อัปโหลดไฟล์ไปยัง Google Drive ไม่สำเร็จ');
+        }
+      }
+
+      if (firstUploadError || !modelDrive) {
+        throw firstUploadError ?? new Error('อัปโหลดไฟล์ไปยัง Google Drive ไม่สำเร็จ');
+      }
+
+      updateProgress(BOOKING_PROGRESS_RANGES.DRIVE_END, PROGRESS_TEXT.DRIVE);
+
+      // Stage 4: 88–96% — inserting the booking record into Supabase
+      updateProgress(89, PROGRESS_TEXT.SAVE);
+      startAsymptoticProgress(95, PROGRESS_TEXT.SAVE, 0.24, 200);
 
       const { data: inserted, error: insertError } = await supabase
         .from('bookings')
@@ -129,12 +337,25 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
         .select('id, pickup_code, student_email, student_class, project_title, option')
         .single();
 
+      stopAsymptoticProgress();
+
       if (insertError || !inserted) {
         throw new Error(insertError?.message ?? 'ไม่สามารถบันทึกคำขอจองได้');
       }
 
+      // Stage 5: 96–100% — finalizing pickup code, student email & LINE broadcast
+      updateProgress(BOOKING_PROGRESS_RANGES.SAVE_END, PROGRESS_TEXT.FINALIZE);
+      startAsymptoticProgress(99, PROGRESS_TEXT.FINALIZE, 0.25, 200);
+
       const emailSent = await sendBookingConfirmationEmail(inserted.id);
 
+      stopAsymptoticProgress();
+      updateProgress(BOOKING_PROGRESS_RANGES.DONE, PROGRESS_TEXT.FINALIZE);
+      await waitMs(420);
+
+      if (!isMountedRef.current) return;
+
+      setProgressState(INITIAL_PROGRESS_STATE);
       setConfirmation({
         pickupCode: inserted.pickup_code ?? '',
         projectTitle: inserted.project_title,
@@ -151,12 +372,20 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
       setModelFile(null);
       setSlicerImage(null);
     } catch (err) {
+      stopAsymptoticProgress();
       if (uploadedForRollback.length > 0) {
         await rollbackUploadedDriveFiles(uploadedForRollback);
       }
+      if (!isMountedRef.current) return;
+      setProgressState(INITIAL_PROGRESS_STATE);
       setError(err instanceof Error ? err.message : 'เกิดข้อผิดพลาดในการส่งคำขอจอง');
     } finally {
-      setSubmitting(false);
+      stopAsymptoticProgress();
+      abortControllerRef.current = null;
+      submittingRef.current = false;
+      if (isMountedRef.current) {
+        setSubmitting(false);
+      }
     }
   }
 
@@ -174,8 +403,9 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
         <div className="grid w-full grid-cols-2 gap-1 rounded-xl border border-slate-200/80 bg-slate-100/90 p-1 sm:inline-flex sm:w-auto">
           <button
             type="button"
+            disabled={submitting}
             onClick={() => setOption('A')}
-            className={`group inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition sm:px-3.5 ${
+            className={`group inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-60 sm:px-3.5 ${
               option === 'A'
                 ? 'bg-white text-blue-700 shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
@@ -186,8 +416,9 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
           </button>
           <button
             type="button"
+            disabled={submitting}
             onClick={() => setOption('B')}
-            className={`group inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition sm:px-3.5 ${
+            className={`group inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-60 sm:px-3.5 ${
               option === 'B'
                 ? 'bg-white text-blue-700 shadow-xs'
                 : 'text-slate-600 hover:text-slate-900'
@@ -327,6 +558,14 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
           {submitting ? 'กำลังส่งคำขอ...' : 'ส่งคำขอจองคิว'}
         </button>
       </div>
+
+      <PrintingProgressModal
+        isOpen={progressState.isOpen}
+        progress={progressState.progress}
+        statusText={progressState.statusText}
+        transferDetail={progressState.transferDetail}
+        projectTitle={projectTitle}
+      />
 
       {confirmation && (
         <BookingConfirmationModal

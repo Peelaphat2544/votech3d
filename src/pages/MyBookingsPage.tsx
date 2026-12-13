@@ -13,6 +13,13 @@ import {
   SlicerLayersIcon,
   TrashIcon,
 } from '../components/icons/SvgIcons';
+import { ConfirmModal } from '../components/ui/ConfirmModal';
+
+type ConfirmAction =
+  | { type: 'cancel'; booking: Booking }
+  | { type: 'delete-item'; booking: Booking }
+  | { type: 'clear-all' }
+  | null;
 
 const STATUS_THAI: Record<Booking['status'], { label: string; cls: string }> = {
   pending: { label: 'รออนุมัติ', cls: 'border-amber-200 bg-amber-50 text-amber-800' },
@@ -43,6 +50,7 @@ export function MyBookingsPage() {
   const [clearingAll, setClearingAll] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [confirmAction, setConfirmAction] = useState<ConfirmAction>(null);
 
   const deletableHistoryItems = bookings.filter((b) => isDeletableHistoryStatus(b.status));
 
@@ -75,11 +83,7 @@ export function MyBookingsPage() {
     window.open(url, '_blank', 'noopener,noreferrer');
   }
 
-  async function handleCancelBooking(booking: Booking) {
-    if (!window.confirm(`ยืนยันการยกเลิกคิว "${booking.project_title}" ใช่หรือไม่?`)) {
-      return;
-    }
-
+  async function executeCancelBooking(booking: Booking) {
     setError(null);
     setBusyId(booking.id);
     try {
@@ -97,18 +101,12 @@ export function MyBookingsPage() {
       setError(err instanceof Error ? err.message : 'ไม่สามารถยกเลิกคิวได้');
     } finally {
       setBusyId(null);
+      setConfirmAction(null);
     }
   }
 
-  async function handleDeleteHistoryItem(booking: Booking) {
+  async function executeDeleteHistoryItem(booking: Booking) {
     if (!isDeletableHistoryStatus(booking.status)) return;
-    if (
-      !window.confirm(
-        `ยืนยันลบประวัติรายการ "${booking.project_title}" อย่างถาวร ใช่หรือไม่?`
-      )
-    ) {
-      return;
-    }
 
     setError(null);
     setBusyId(booking.id);
@@ -127,18 +125,12 @@ export function MyBookingsPage() {
       setError(err instanceof Error ? err.message : 'ไม่สามารถลบประวัติรายการนี้ได้');
     } finally {
       setBusyId(null);
+      setConfirmAction(null);
     }
   }
 
-  async function handleClearAllHistory() {
+  async function executeClearAllHistory() {
     if (!user || deletableHistoryItems.length === 0) return;
-    if (
-      !window.confirm(
-        `ยืนยันล้างประวัติงานเก่าทั้งหมด ${deletableHistoryItems.length} รายการอย่างถาวร ใช่หรือไม่?`
-      )
-    ) {
-      return;
-    }
 
     setError(null);
     setClearingAll(true);
@@ -159,8 +151,41 @@ export function MyBookingsPage() {
       setError(err instanceof Error ? err.message : 'ไม่สามารถล้างประวัติทั้งหมดได้');
     } finally {
       setClearingAll(false);
+      setConfirmAction(null);
     }
   }
+
+  async function handleConfirmModalAction() {
+    if (!confirmAction) return;
+    if (confirmAction.type === 'cancel') {
+      await executeCancelBooking(confirmAction.booking);
+    } else if (confirmAction.type === 'delete-item') {
+      await executeDeleteHistoryItem(confirmAction.booking);
+    } else {
+      await executeClearAllHistory();
+    }
+  }
+
+  const confirmModalCopy =
+    confirmAction?.type === 'cancel'
+      ? {
+          title: 'ยืนยันยกเลิกคิวพิมพ์',
+          message: `ต้องการยกเลิกคิว "${confirmAction.booking.project_title}" ใช่หรือไม่ ไฟล์ที่แนบจะถูกลบออกจาก Google Drive ทันที`,
+          confirmLabel: 'ยืนยันยกเลิกคิว',
+        }
+      : confirmAction?.type === 'delete-item'
+        ? {
+            title: 'ยืนยันลบประวัติรายการ',
+            message: `ต้องการลบประวัติ "${confirmAction.booking.project_title}" อย่างถาวรใช่หรือไม่ การดำเนินการนี้ไม่สามารถย้อนกลับได้`,
+            confirmLabel: 'ลบประวัติ',
+          }
+        : confirmAction?.type === 'clear-all'
+          ? {
+              title: 'ยืนยันล้างประวัติทั้งหมด',
+              message: `ต้องการลบประวัติงานเก่าทั้งหมด ${deletableHistoryItems.length} รายการอย่างถาวรใช่หรือไม่ คิวที่กำลังรอหรืออนุมัติแล้วจะไม่ได้รับผลกระทบ`,
+              confirmLabel: 'ล้างประวัติทั้งหมด',
+            }
+          : null;
 
   if (loading) {
     return (
@@ -188,7 +213,7 @@ export function MyBookingsPage() {
           <button
             type="button"
             disabled={clearingAll || busyId !== null}
-            onClick={handleClearAllHistory}
+            onClick={() => setConfirmAction({ type: 'clear-all' })}
             className="group inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white/90 px-3.5 py-2 text-xs font-semibold text-slate-700 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50"
           >
             <TrashIcon className="h-4 w-4" />
@@ -283,7 +308,7 @@ export function MyBookingsPage() {
                   <button
                     type="button"
                     disabled={isItemBusy}
-                    onClick={() => handleCancelBooking(b)}
+                    onClick={() => setConfirmAction({ type: 'cancel', booking: b })}
                     className="group inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-700 transition hover:border-rose-300 hover:bg-rose-100 disabled:opacity-50 sm:flex-none"
                   >
                     <TrashIcon className="h-4 w-4" />
@@ -294,7 +319,7 @@ export function MyBookingsPage() {
                   <button
                     type="button"
                     disabled={isItemBusy}
-                    onClick={() => handleDeleteHistoryItem(b)}
+                    onClick={() => setConfirmAction({ type: 'delete-item', booking: b })}
                     className="group inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-semibold text-slate-600 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50 sm:flex-none"
                   >
                     <TrashIcon className="h-4 w-4" />
@@ -306,6 +331,17 @@ export function MyBookingsPage() {
           );
         })
       )}
+
+      <ConfirmModal
+        isOpen={Boolean(confirmAction && confirmModalCopy)}
+        title={confirmModalCopy?.title ?? ''}
+        message={confirmModalCopy?.message ?? ''}
+        confirmLabel={confirmModalCopy?.confirmLabel ?? 'ยืนยัน'}
+        variant="danger"
+        isLoading={busyId !== null || clearingAll}
+        onConfirm={handleConfirmModalAction}
+        onCancel={() => setConfirmAction(null)}
+      />
     </div>
   );
 }

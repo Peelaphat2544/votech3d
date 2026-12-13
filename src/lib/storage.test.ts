@@ -1,8 +1,13 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  BOOKING_PROGRESS_RANGES,
   formatDriveFileName,
+  formatUploadBytes,
+  mapUploadBytesToProgress,
   MAX_UPLOAD_FILE_SIZE_BYTES,
   sanitizeFileSegment,
+  stepAsymptoticProgress,
+  uploadBookingFileToDrive,
   validateBookingFiles,
 } from './storage';
 
@@ -83,5 +88,158 @@ describe('validateBookingFiles (25 MB Apps Script limit)', () => {
       'ภาพ Slicer รองรับเฉพาะ PNG, JPG หรือ WEBP'
     );
     expect(validateBookingFiles('A', stlFile, webpImg, 30)).toBeNull();
+  });
+});
+
+describe('Upload progress helpers (0-100% workflow)', () => {
+  it('maps byte transfer progress accurately into the 15-70% range', () => {
+    expect(mapUploadBytesToProgress(0, 1000)).toBe(BOOKING_PROGRESS_RANGES.UPLOAD_START);
+    expect(mapUploadBytesToProgress(500, 1000)).toBeCloseTo(42.5, 5);
+    expect(mapUploadBytesToProgress(1000, 1000)).toBe(BOOKING_PROGRESS_RANGES.UPLOAD_END);
+    expect(mapUploadBytesToProgress(1500, 1000)).toBe(BOOKING_PROGRESS_RANGES.UPLOAD_END);
+    expect(mapUploadBytesToProgress(-10, 1000)).toBe(BOOKING_PROGRESS_RANGES.UPLOAD_START);
+    expect(mapUploadBytesToProgress(0, 0)).toBe(BOOKING_PROGRESS_RANGES.UPLOAD_START);
+  });
+
+  it('advances asymptotic progress smoothly toward the ceiling without exceeding it', () => {
+    let current = 70;
+    for (let i = 0; i < 40; i++) {
+      const next = stepAsymptoticProgress(current, 87.5, 0.14);
+      expect(next).toBeGreaterThanOrEqual(current);
+      expect(next).toBeLessThanOrEqual(87.5);
+      current = next;
+    }
+    expect(current).toBeCloseTo(87.5, 1);
+    expect(stepAsymptoticProgress(88, 87.5)).toBe(87.5);
+  });
+
+  it('formats byte transfer sizes cleanly in KB and MB', () => {
+    expect(formatUploadBytes(0)).toBe('0 KB');
+    expect(formatUploadBytes(512 * 1024)).toBe('512 KB');
+    expect(formatUploadBytes(12.5 * 1024 * 1024)).toBe('12.5 MB');
+  });
+});
+
+describe('uploadBookingFileToDrive via XMLHttpRequest', () => {
+  const originalXhr = globalThis.XMLHttpRequest;
+
+  afterEach(() => {
+    globalThis.XMLHttpRequest = originalXhr;
+    vi.restoreAllMocks();
+  });
+
+  it('streams FormData with auth headers and reports byte progress + completion', async () => {
+    const progressEvents: number[] = [];
+    let uploadDoneCalled = false;
+    const capturedHeaders: Record<string, string> = {};
+    let capturedUrl = '';
+    let capturedMethod = '';
+
+    class MockXMLHttpRequest {
+      status = 200;
+      responseText = JSON.stringify({
+        fileId: 'drive-id-123',
+        fileUrl: 'https://drive.google.com/file/d/drive-id-123/view',
+        rollbackToken: 'tok-abc',
+      });
+      responseType = '';
+      timeout = 0;
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      ontimeout: (() => void) | null = null;
+      onabort: (() => void) | null = null;
+      upload: {
+        onprogress: ((e: ProgressEvent) => void) | null;
+        onload: (() => void) | null;
+      } = {
+        onprogress: null,
+        onload: null,
+      };
+
+      open(method: string, url: string) {
+        capturedMethod = method;
+        capturedUrl = url;
+      }
+      setRequestHeader(key: string, value: string) {
+        capturedHeaders[key] = value;
+      }
+      abort() {
+        this.onabort?.();
+      }
+      send() {
+        this.upload.onprogress?.({
+          lengthComputable: true,
+          loaded: 500_000,
+          total: 1_000_000,
+        } as ProgressEvent);
+        this.upload.onprogress?.({
+          lengthComputable: true,
+          loaded: 1_000_000,
+          total: 1_000_000,
+        } as ProgressEvent);
+        this.upload.onload?.();
+        this.onload?.();
+      }
+    }
+
+    globalThis.XMLHttpRequest = MockXMLHttpRequest as unknown as typeof XMLHttpRequest;
+
+    const stlFile = makeMockFile('bracket.stl', 1_000_000);
+    const result = await uploadBookingFileToDrive(
+      stlFile,
+      'model',
+      { studentName: 'สมชาย', classroom: 'ม.5/1', projectTitle: 'ตัวยึดเซ็นเซอร์' },
+      {
+        accessToken: 'test-jwt-token',
+        onProgress: (ev) => progressEvents.push(ev.percent),
+        onUploadComplete: () => {
+          uploadDoneCalled = true;
+        },
+      }
+    );
+
+    expect(capturedMethod).toBe('POST');
+    expect(capturedUrl).toMatch(/\/functions\/v1\/upload-to-drive$/);
+    expect(capturedHeaders.Authorization).toBe('Bearer test-jwt-token');
+    expect(capturedHeaders.apikey).toBeTruthy();
+    expect(progressEvents).toEqual([50, 100, 100]);
+    expect(uploadDoneCalled).toBe(true);
+    expect(result).toEqual({
+      fileId: 'drive-id-123',
+      fileUrl: 'https://drive.google.com/file/d/drive-id-123/view',
+      rollbackToken: 'tok-abc',
+    });
+  });
+
+  it('rejects cleanly with Thai message on XHR timeout', async () => {
+    class TimeoutXHR {
+      status = 0;
+      responseText = '';
+      responseType = '';
+      timeout = 0;
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      ontimeout: (() => void) | null = null;
+      onabort: (() => void) | null = null;
+      upload = { onprogress: null, onload: null };
+      open() {}
+      setRequestHeader() {}
+      abort() {}
+      send() {
+        this.ontimeout?.();
+      }
+    }
+
+    globalThis.XMLHttpRequest = TimeoutXHR as unknown as typeof XMLHttpRequest;
+
+    const stlFile = makeMockFile('large.stl', 15 * 1024 * 1024);
+    await expect(
+      uploadBookingFileToDrive(
+        stlFile,
+        'model',
+        { studentName: 'สมชาย', classroom: 'ม.5/1', projectTitle: 'ชิ้นงานใหญ่' },
+        { accessToken: 'test-jwt-token' }
+      )
+    ).rejects.toThrow('หมดเวลาการอัปโหลดไฟล์ กรุณาลองใหม่อีกครั้ง');
   });
 });

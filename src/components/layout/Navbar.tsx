@@ -9,11 +9,24 @@ import {
   UserAdminIcon,
   VotechLogo,
 } from '../icons/SvgIcons';
+import { ConfirmModal } from '../ui/ConfirmModal';
 
 export function Navbar() {
   const { user, role, profile, loading } = useAuth();
   const { pathname } = useLocation();
   const [avatarFailed, setAvatarFailed] = useState(false);
+  const [confirmSignOutOpen, setConfirmSignOutOpen] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+
+  async function handleConfirmSignOut() {
+    setSigningOut(true);
+    try {
+      await signOut();
+    } finally {
+      setSigningOut(false);
+      setConfirmSignOutOpen(false);
+    }
+  }
 
   useEffect(() => {
     setAvatarFailed(false);
@@ -107,7 +120,7 @@ export function Navbar() {
                 </div>
                 <button
                   type="button"
-                  onClick={() => signOut()}
+                  onClick={() => setConfirmSignOutOpen(true)}
                   className="lab-btn-secondary inline-flex min-h-[44px] items-center justify-center rounded-xl px-3.5 py-2 text-xs font-semibold"
                 >
                   ออกจากระบบ
@@ -159,6 +172,17 @@ export function Navbar() {
           </div>
         </nav>
       )}
+
+      <ConfirmModal
+        isOpen={confirmSignOutOpen}
+        title="ยืนยันออกจากระบบ"
+        message="ต้องการออกจากระบบ Votech 3D ใช่หรือไม่"
+        confirmLabel="ออกจากระบบ"
+        variant="danger"
+        isLoading={signingOut}
+        onConfirm={handleConfirmSignOut}
+        onCancel={() => setConfirmSignOutOpen(false)}
+      />
     </>
   );
 }

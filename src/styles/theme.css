@@ -300,6 +300,15 @@
   }
 }
 
+@keyframes backdropFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
 @keyframes tabFadeIn {
   from {
     opacity: 0;
@@ -318,6 +327,10 @@
 
 .animate-modal-pop {
   animation: modalPop 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-backdrop-fade {
+  animation: backdropFadeIn 180ms ease-out both;
 }
 
 .animate-tab-fade {
@@ -589,6 +602,80 @@
   animation: shimmerProgress 1.9s ease-in-out infinite;
 }
 
+/* 3D Printer Real-Time Progress Bar Animations */
+@keyframes extrudeGlowPulse {
+  0%, 100% {
+    opacity: 0.48;
+    transform: scale(0.86);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.22);
+  }
+}
+
+@keyframes layerSparkRise {
+  0% {
+    opacity: 0;
+    transform: translateY(3px) scaleY(0.75);
+  }
+  25% {
+    opacity: 0.85;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-14px) scaleY(1.1);
+  }
+}
+
+@keyframes filamentSheenSweep {
+  0% {
+    transform: translateX(-140px);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.75;
+  }
+  80% {
+    opacity: 0.75;
+  }
+  100% {
+    transform: translateX(340px);
+    opacity: 0;
+  }
+}
+
+.anim-extrude-glow {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: extrudeGlowPulse 1.35s ease-in-out infinite;
+}
+
+.anim-layer-rise {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: layerSparkRise 1.6s ease-out infinite;
+}
+
+.anim-layer-rise-delay {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: layerSparkRise 1.6s ease-out 0.55s infinite;
+}
+
+.anim-filament-sheen {
+  animation: filamentSheenSweep 2.2s ease-in-out infinite;
+}
+
+.printer-progress-carriage {
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+.printer-progress-fill {
+  transition: width 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
 /* Kubai-style 2-Keyframe Behavioral Hover Micro-Interactions (rest -> hover) */
 .kubai-icon .kubai-part {
   transform-box: fill-box;
@@ -647,6 +734,8 @@
     scroll-behavior: auto !important;
   }
 
+  .animate-modal-pop,
+  .animate-backdrop-fade,
   .anim-printer-head,
   .anim-printer-idle,
   .anim-printer-layer-shimmer,
@@ -659,7 +748,11 @@
   .anim-trace-flow,
   .anim-circuit-pulse,
   .anim-nozzle-sweep,
-  .anim-nozzle-glow {
+  .anim-nozzle-glow,
+  .anim-extrude-glow,
+  .anim-layer-rise,
+  .anim-layer-rise-delay,
+  .anim-filament-sheen {
     animation: none !important;
   }
 

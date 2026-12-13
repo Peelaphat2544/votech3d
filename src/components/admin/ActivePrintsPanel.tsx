@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { formatThaiDateTime } from '../../lib/schedule';
 import type { Booking, Printer, PrinterStatus } from '../../types/database';
 import { CheckCircleIcon, PrinterIcon } from '../icons/SvgIcons';
+import { ConfirmModal } from '../ui/ConfirmModal';
 import { VerifyPickupModal } from './VerifyPickupModal';
 
 interface ActivePrintsPanelProps {
@@ -18,7 +19,30 @@ export function ActivePrintsPanel({
   onUpdatePrinterStatus,
 }: ActivePrintsPanelProps) {
   const [completing, setCompleting] = useState<Booking | null>(null);
+  const [pendingClose, setPendingClose] = useState<{
+    booking: Booking;
+    code: string;
+    forceOverride: boolean;
+  } | null>(null);
+  const [closing, setClosing] = useState(false);
+  const [verifyError, setVerifyError] = useState<string | null>(null);
   const approved = bookings.filter((b) => b.status === 'approved');
+
+  async function handleConfirmClose() {
+    if (!pendingClose) return;
+    setClosing(true);
+    setVerifyError(null);
+    try {
+      await onComplete(pendingClose.booking.id, pendingClose.code, pendingClose.forceOverride);
+      setPendingClose(null);
+      setCompleting(null);
+    } catch (err) {
+      setVerifyError(err instanceof Error ? err.message : 'รหัสยืนยันรับชิ้นงานไม่ถูกต้อง');
+      setPendingClose(null);
+    } finally {
+      setClosing(false);
+    }
+  }
 
   return (
     <div className="space-y-6">
@@ -74,7 +98,10 @@ export function ActivePrintsPanel({
               </div>
               <button
                 type="button"
-                onClick={() => setCompleting(b)}
+                onClick={() => {
+                  setVerifyError(null);
+                  setCompleting(b);
+                }}
                 className="group inline-flex min-h-[44px] w-full shrink-0 items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2 text-xs font-semibold text-emerald-700 transition hover:border-emerald-300 hover:bg-emerald-100 sm:w-auto"
               >
                 <CheckCircleIcon className="h-4 w-4" />
@@ -88,10 +115,34 @@ export function ActivePrintsPanel({
       {completing && (
         <VerifyPickupModal
           booking={completing}
-          onClose={() => setCompleting(null)}
-          onConfirm={(code, forceOverride) => onComplete(completing.id, code, forceOverride)}
+          externalError={verifyError}
+          onClearExternalError={() => setVerifyError(null)}
+          onClose={() => {
+            setVerifyError(null);
+            setCompleting(null);
+          }}
+          onRequestConfirm={(code, forceOverride) => {
+            setPendingClose({ booking: completing, code, forceOverride });
+          }}
         />
       )}
+
+      <ConfirmModal
+        isOpen={Boolean(pendingClose)}
+        title={pendingClose?.forceOverride ? 'ยืนยันปิดงานกรณีฉุกเฉิน' : 'ยืนยันปิดงานและรับชิ้นงาน'}
+        message={
+          pendingClose
+            ? pendingClose.forceOverride
+              ? `ยืนยันปิดงาน "${pendingClose.booking.project_title}" โดยไม่ตรวจรหัสรับชิ้นงาน และลบไฟล์โมเดลออกจาก Google Drive ทันที`
+              : `ยืนยันปิดงาน "${pendingClose.booking.project_title}" ด้วยรหัส ${pendingClose.code} และลบไฟล์โมเดลออกจาก Google Drive ทันที`
+            : ''
+        }
+        confirmLabel="ยืนยันปิดงาน"
+        variant={pendingClose?.forceOverride ? 'danger' : 'primary'}
+        isLoading={closing}
+        onConfirm={handleConfirmClose}
+        onCancel={() => setPendingClose(null)}
+      />
     </div>
   );
 }
