@@ -249,12 +249,13 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
   }
 
   const isRequestedDateWeekend = Boolean(requestedDate) && isWeekend(requestedDate);
-  const startTimeError = option === 'A' ? validateBookingStartTime(requestedStartTime) : null;
+  const needsStartTime = option === 'A' || (option === 'B' && printMode === 'self');
+  const startTimeError = needsStartTime ? validateBookingStartTime(requestedStartTime) : null;
   const timeRangeError =
     option === 'A'
       ? startTimeError ??
         (computedEndTime ? validateBookingTimeRange(requestedStartTime, computedEndTime) : null)
-      : null;
+      : startTimeError;
 
   function handleOptionChange(nextOption: BookingOption) {
     setOption(nextOption);
@@ -357,6 +358,18 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
         return;
       }
       resolvedEndTime = calculated.endTime;
+    } else if (printMode === 'self') {
+      const startErr = validateBookingStartTime(requestedStartTime);
+      if (startErr) {
+        setError(startErr);
+        return;
+      }
+      const fallbackEnd = computeAutoEndTime(requestedStartTime, 60);
+      if (!fallbackEnd) {
+        setError('สามารถจองเวลาได้เฉพาะช่วง 09:00 – 18:00 น.');
+        return;
+      }
+      resolvedEndTime = fallbackEnd.endTime;
     }
 
     const fileError = validateBookingFiles(option, modelFile, slicerImage, parsedMinutes);
@@ -494,8 +507,8 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
           project_title: projectTitle.trim(),
           term_id: activeTerm?.id ?? null,
           requested_date: requestedDate,
-          requested_start_time: option === 'A' ? requestedStartTime : null,
-          requested_end_time: option === 'A' ? resolvedEndTime : null,
+          requested_start_time: needsStartTime ? requestedStartTime : null,
+          requested_end_time: needsStartTime ? resolvedEndTime : null,
           option,
           print_mode: effectivePrintMode,
           estimated_minutes: parsedMinutes,
@@ -778,14 +791,41 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
               <p className="mt-1.5 text-xs font-semibold text-rose-600">
                 ไม่สามารถเลือกวันเสาร์และวันอาทิตย์ได้
               </p>
-            ) : option === 'B' ? (
+            ) : option === 'B' && printMode === 'teacher' ? (
               <p className="mt-1.5 text-[11px] text-slate-500">
-                เลือกได้เฉพาะวันจันทร์–ศุกร์ แบบ B ไม่ต้องระบุช่วงเวลา ครูจะประเมินเวลาพิมพ์จากไฟล์ .stl ให้
+                เลือกได้เฉพาะวันจันทร์–ศุกร์ กรณีให้ครูพิมพ์ให้ไม่ต้องระบุเวลา ครูจะประเมินและจัดคิวให้
               </p>
             ) : (
               <p className="mt-1.5 text-[11px] text-slate-500">เลือกได้เฉพาะวันจันทร์ถึงวันศุกร์</p>
             )}
           </div>
+
+          {option === 'B' && printMode === 'self' && (
+            <div className="sm:col-span-2">
+              <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                เวลาที่จะมาพิมพ์ 09:00 – 18:00 น. *
+              </label>
+              <input
+                type="time"
+                required
+                min={BOOKING_OPEN_TIME}
+                max={BOOKING_CLOSE_TIME}
+                value={requestedStartTime}
+                onChange={(e) => setRequestedStartTime(e.target.value)}
+                aria-invalid={Boolean(timeRangeError)}
+                className={`lab-input num-tabular px-3.5 py-2.5 text-base sm:text-sm ${
+                  timeRangeError ? 'border-rose-400 bg-rose-50/40 focus:border-rose-500' : ''
+                }`}
+              />
+              {timeRangeError ? (
+                <p className="mt-1.5 text-xs font-semibold text-rose-600">{timeRangeError}</p>
+              ) : (
+                <p className="mt-1.5 text-[11px] text-blue-700">
+                  ระบุเวลาที่จะมาเริ่มใช้งานเครื่องพิมพ์ด้วยตนเอง ครูจะประเมินระยะเวลาพิมพ์จากไฟล์ .stl ให้ภายหลัง
+                </p>
+              )}
+            </div>
+          )}
 
           {option === 'A' && (
             <>
