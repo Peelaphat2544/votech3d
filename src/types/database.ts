@@ -57,6 +57,7 @@ export interface Booking {
   status: BookingStatus;
   pickup_code: string | null;
   reject_reason: string | null;
+  rejected_at: string | null;
   approved_by: string | null;
   completed_at: string | null;
   created_at: string;
@@ -74,6 +75,7 @@ export interface PublicQueueItem {
   end_time: string | null;
   estimated_minutes: number | null;
   status: BookingStatus;
+  rejected_at: string | null;
   created_at: string;
 }
 

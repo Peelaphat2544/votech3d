@@ -3,6 +3,8 @@ import type { AcademicTerm } from '../types/database';
 const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const LOCAL_DATETIME_NO_SEC_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/;
 const LOCAL_DATETIME_WITH_SEC_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?$/;
+const DAY_MS = 86_400_000;
+const BANGKOK_OFFSET_MS = 7 * 60 * 60 * 1000;
 
 function toBangkokDate(input: Date | string): Date | null {
   if (input instanceof Date) {
@@ -68,6 +70,59 @@ export function isWeekend(date: Date | string): boolean {
   }).format(parsed);
 
   return weekday === 'Sat' || weekday === 'Sun';
+}
+
+/**
+ * Adds N business days (Monday–Friday, excluding Saturday & Sunday) in Asia/Bangkok (UTC+7).
+ */
+export function addBusinessDaysBangkok(start: Date | string, businessDays: number): Date {
+  const parsed = toBangkokDate(start);
+  if (!parsed) {
+    throw new Error('รูปแบบวันและเวลาไม่ถูกต้อง');
+  }
+  if (!Number.isFinite(businessDays) || businessDays <= 0) {
+    return new Date(parsed.getTime());
+  }
+
+  let cursorMs = parsed.getTime() + BANGKOK_OFFSET_MS;
+  let remainingMs = businessDays * DAY_MS;
+
+  while (remainingMs > 0) {
+    const dayOfWeek = new Date(cursorMs).getUTCDay(); // 0=Sun, 6=Sat in Asia/Bangkok
+    const dayStartMs = Math.floor(cursorMs / DAY_MS) * DAY_MS;
+    const nextDayStartMs = dayStartMs + DAY_MS;
+
+    if (dayOfWeek === 0 || dayOfWeek === 6) {
+      cursorMs = nextDayStartMs;
+      continue;
+    }
+
+    const availableTodayMs = nextDayStartMs - cursorMs;
+    if (remainingMs <= availableTodayMs) {
+      cursorMs += remainingMs;
+      remainingMs = 0;
+    } else {
+      remainingMs -= availableTodayMs;
+      cursorMs = nextDayStartMs;
+    }
+  }
+
+  return new Date(cursorMs - BANGKOK_OFFSET_MS);
+}
+
+/**
+ * Returns true when at least `businessDays` Mon–Fri days (Asia/Bangkok) have elapsed since `start`.
+ */
+export function hasElapsedBusinessDays(
+  start: Date | string | null | undefined,
+  businessDays = 5,
+  now = new Date()
+): boolean {
+  if (!start) return false;
+  const parsed = toBangkokDate(start);
+  if (!parsed) return false;
+  const deadline = addBusinessDaysBangkok(parsed, businessDays);
+  return now.getTime() >= deadline.getTime();
 }
 
 export function getNextWeekdayDateString(from = new Date()): string {

@@ -21,12 +21,30 @@ const STATUS_THAI: Record<Booking['status'], { label: string; cls: string }> = {
   completed: { label: 'เสร็จสิ้น', cls: 'border-emerald-200 bg-emerald-50 text-emerald-700' },
 };
 
+const DELETABLE_HISTORY_STATUSES = ['rejected', 'completed', 'picked_up'] as const;
+
+function isDeletableHistoryStatus(status: string): boolean {
+  return (DELETABLE_HISTORY_STATUSES as readonly string[]).includes(status);
+}
+
+function hasAttachedFiles(booking: Booking): boolean {
+  return Boolean(
+    booking.drive_file_id ||
+      booking.slicer_drive_file_id ||
+      booking.file_path ||
+      booking.slicer_image_path
+  );
+}
+
 export function MyBookingsPage() {
   const { user } = useAuth();
   const { bookings, loading, refresh } = useMyBookings(user?.id);
-  const [cancellingId, setCancellingId] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [clearingAll, setClearingAll] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const deletableHistoryItems = bookings.filter((b) => isDeletableHistoryStatus(b.status));
 
   async function handleCopyPickupCode(bookingId: string, code: string) {
     try {
@@ -63,15 +81,9 @@ export function MyBookingsPage() {
     }
 
     setError(null);
-    setCancellingId(booking.id);
+    setBusyId(booking.id);
     try {
-      const hasAnyFile = Boolean(
-        booking.drive_file_id ||
-          booking.slicer_drive_file_id ||
-          booking.file_path ||
-          booking.slicer_image_path
-      );
-      if (hasAnyFile) {
+      if (hasAttachedFiles(booking)) {
         await deleteBookingDriveFiles(booking.id);
       }
       const { error: delError } = await supabase
@@ -84,7 +96,69 @@ export function MyBookingsPage() {
     } catch (err) {
       setError(err instanceof Error ? err.message : 'ไม่สามารถยกเลิกคิวได้');
     } finally {
-      setCancellingId(null);
+      setBusyId(null);
+    }
+  }
+
+  async function handleDeleteHistoryItem(booking: Booking) {
+    if (!isDeletableHistoryStatus(booking.status)) return;
+    if (
+      !window.confirm(
+        `ยืนยันลบประวัติรายการ "${booking.project_title}" อย่างถาวร ใช่หรือไม่?`
+      )
+    ) {
+      return;
+    }
+
+    setError(null);
+    setBusyId(booking.id);
+    try {
+      if (hasAttachedFiles(booking)) {
+        await deleteBookingDriveFiles(booking.id);
+      }
+      const { error: delError } = await supabase
+        .from('bookings')
+        .delete()
+        .eq('id', booking.id)
+        .in('status', [...DELETABLE_HISTORY_STATUSES]);
+      if (delError) throw new Error(delError.message);
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'ไม่สามารถลบประวัติรายการนี้ได้');
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleClearAllHistory() {
+    if (!user || deletableHistoryItems.length === 0) return;
+    if (
+      !window.confirm(
+        `ยืนยันล้างประวัติงานเก่าทั้งหมด ${deletableHistoryItems.length} รายการอย่างถาวร ใช่หรือไม่?`
+      )
+    ) {
+      return;
+    }
+
+    setError(null);
+    setClearingAll(true);
+    try {
+      const itemsWithFiles = deletableHistoryItems.filter(hasAttachedFiles);
+      for (const item of itemsWithFiles) {
+        await deleteBookingDriveFiles(item.id);
+      }
+
+      const { error: delError } = await supabase
+        .from('bookings')
+        .delete()
+        .eq('user_id', user.id)
+        .in('status', [...DELETABLE_HISTORY_STATUSES]);
+      if (delError) throw new Error(delError.message);
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'ไม่สามารถล้างประวัติทั้งหมดได้');
+    } finally {
+      setClearingAll(false);
     }
   }
 
@@ -99,14 +173,28 @@ export function MyBookingsPage() {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center gap-2.5">
-        <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-blue-200 bg-blue-50 text-blue-600">
-          <SlicerLayersIcon className="h-5 w-5" />
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5">
+          <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-blue-200 bg-blue-50 text-blue-600">
+            <SlicerLayersIcon className="h-5 w-5" />
+          </div>
+          <h1 className="font-display-tight text-xl font-bold text-slate-900">งานของฉัน</h1>
+          <span className="num-tabular rounded-full bg-slate-200/80 px-2.5 py-0.5 text-xs font-semibold text-slate-700">
+            {bookings.length}
+          </span>
         </div>
-        <h1 className="font-display-tight text-xl font-bold text-slate-900">งานของฉัน</h1>
-        <span className="num-tabular rounded-full bg-slate-200/80 px-2.5 py-0.5 text-xs font-semibold text-slate-700">
-          {bookings.length}
-        </span>
+
+        {deletableHistoryItems.length > 0 && (
+          <button
+            type="button"
+            disabled={clearingAll || busyId !== null}
+            onClick={handleClearAllHistory}
+            className="group inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white/90 px-3.5 py-2 text-xs font-semibold text-slate-700 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50"
+          >
+            <TrashIcon className="h-4 w-4" />
+            <span>{clearingAll ? 'กำลังล้างประวัติ...' : 'ล้างประวัติทั้งหมด'}</span>
+          </button>
+        )}
       </div>
 
       {error && (
@@ -122,6 +210,8 @@ export function MyBookingsPage() {
       ) : (
         bookings.map((b, idx) => {
           const st = STATUS_THAI[b.status];
+          const canDeleteHistory = isDeletableHistoryStatus(b.status);
+          const isItemBusy = busyId === b.id || clearingAll;
           return (
             <div
               key={b.id}
@@ -192,12 +282,23 @@ export function MyBookingsPage() {
                 {b.status === 'pending' && (
                   <button
                     type="button"
-                    disabled={cancellingId === b.id}
+                    disabled={isItemBusy}
                     onClick={() => handleCancelBooking(b)}
                     className="group inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-700 transition hover:border-rose-300 hover:bg-rose-100 disabled:opacity-50 sm:flex-none"
                   >
                     <TrashIcon className="h-4 w-4" />
-                    <span>{cancellingId === b.id ? 'กำลังยกเลิก...' : 'ยกเลิกคิว'}</span>
+                    <span>{busyId === b.id ? 'กำลังยกเลิก...' : 'ยกเลิกคิว'}</span>
+                  </button>
+                )}
+                {canDeleteHistory && (
+                  <button
+                    type="button"
+                    disabled={isItemBusy}
+                    onClick={() => handleDeleteHistoryItem(b)}
+                    className="group inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-semibold text-slate-600 transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50 sm:flex-none"
+                  >
+                    <TrashIcon className="h-4 w-4" />
+                    <span>{busyId === b.id ? 'กำลังลบ...' : 'ลบประวัติ'}</span>
                   </button>
                 )}
               </div>

@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
+  addBusinessDaysBangkok,
   bangkokLocalToIso,
   calculateEndTimeIso,
   getDefaultWeekdayStartLocal,
   getNextWeekdayDateString,
+  hasElapsedBusinessDays,
   isWeekend,
   suggestPrinterId,
 } from './schedule';
@@ -72,5 +74,52 @@ describe('weekday defaults & Bangkok scheduling helpers', () => {
     expect(suggestPrinterId(360)).toBe(4);
     expect(calculateEndTimeIso('2026-05-04T02:00:00.000Z', 60, 20)).toBe('2026-05-04T03:20:00.000Z');
     expect(calculateEndTimeIso('2026-05-04T02:00:00.000Z', 60, 5)).toBe('2026-05-04T03:15:00.000Z');
+  });
+});
+
+describe('5-business-day expiration (Asia/Bangkok Mon–Fri)', () => {
+  it('counts 5 business days across a weekend from a Monday rejection', () => {
+    // Rejected Monday 2026-04-27 10:00 ICT (03:00Z)
+    // 5 business days -> Monday 2026-05-04 10:00 ICT (03:00Z)
+    const rejectedAt = '2026-04-27T03:00:00.000Z';
+    const deadline = addBusinessDaysBangkok(rejectedAt, 5);
+    expect(deadline.toISOString()).toBe('2026-05-04T03:00:00.000Z');
+
+    // Sunday night before deadline -> not expired
+    expect(hasElapsedBusinessDays(rejectedAt, 5, new Date('2026-05-03T16:59:59.000Z'))).toBe(false);
+    // 1 second before deadline -> not expired
+    expect(hasElapsedBusinessDays(rejectedAt, 5, new Date('2026-05-04T02:59:59.000Z'))).toBe(false);
+    // Exact deadline -> expired
+    expect(hasElapsedBusinessDays(rejectedAt, 5, new Date('2026-05-04T03:00:00.000Z'))).toBe(true);
+  });
+
+  it('skips Saturday and Sunday when rejected on Friday afternoon', () => {
+    // Rejected Friday 2026-05-01 15:30 ICT (08:30Z)
+    // Sat May 2 & Sun May 3 skipped -> 5 business days end Friday 2026-05-08 15:30 ICT (08:30Z)
+    const rejectedAt = '2026-05-01T08:30:00.000Z';
+    expect(addBusinessDaysBangkok(rejectedAt, 5).toISOString()).toBe('2026-05-08T08:30:00.000Z');
+    expect(hasElapsedBusinessDays(rejectedAt, 5, new Date('2026-05-08T08:29:59.000Z'))).toBe(false);
+    expect(hasElapsedBusinessDays(rejectedAt, 5, new Date('2026-05-08T08:30:00.000Z'))).toBe(true);
+  });
+
+  it('counts 5 full Mon–Fri business days when rejected on a weekend (Asia/Bangkok boundary)', () => {
+    // 2026-05-01T17:00:00Z === Saturday 2026-05-02 00:00 ICT
+    // Mon May 4 .. Fri May 8 = 5 full business days -> expires Saturday 2026-05-09 00:00 ICT (2026-05-08T17:00:00Z)
+    const saturdayBangkokMidnightUtc = '2026-05-01T17:00:00.000Z';
+    expect(addBusinessDaysBangkok(saturdayBangkokMidnightUtc, 5).toISOString()).toBe(
+      '2026-05-08T17:00:00.000Z'
+    );
+    expect(
+      hasElapsedBusinessDays(saturdayBangkokMidnightUtc, 5, new Date('2026-05-08T16:59:59.000Z'))
+    ).toBe(false);
+    expect(
+      hasElapsedBusinessDays(saturdayBangkokMidnightUtc, 5, new Date('2026-05-08T17:00:00.000Z'))
+    ).toBe(true);
+  });
+
+  it('returns false safely for null or invalid timestamps', () => {
+    expect(hasElapsedBusinessDays(null, 5)).toBe(false);
+    expect(hasElapsedBusinessDays(undefined, 5)).toBe(false);
+    expect(hasElapsedBusinessDays('invalid-date', 5)).toBe(false);
   });
 });

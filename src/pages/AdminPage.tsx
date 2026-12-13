@@ -85,6 +85,20 @@ export function AdminPage() {
       .update({ status: 'rejected', reject_reason: reason })
       .eq('id', bookingId);
     if (error) throw new Error(error.message);
+
+    try {
+      await deleteBookingDriveFiles(bookingId);
+      setNotice({
+        type: 'success',
+        text: 'ปฏิเสธคำขอและลบไฟล์ใน Google Drive เรียบร้อยแล้ว',
+      });
+    } catch {
+      setNotice({
+        type: 'warning',
+        text: 'ปฏิเสธคำขอแล้ว แต่ลบไฟล์ใน Google Drive ไม่สำเร็จ ระบบจะล้างไฟล์ให้อัตโนมัติตามรอบ',
+      });
+    }
+
     await fetchAdminData();
   }
 

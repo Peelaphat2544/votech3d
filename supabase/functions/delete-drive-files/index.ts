@@ -86,10 +86,12 @@ Deno.serve(async (req: Request) => {
     return jsonResponse({ error: 'ไม่พบรายการจอง' }, 404);
   }
 
+  const OWNER_DELETABLE_STATUSES = new Set(['pending', 'rejected', 'completed', 'picked_up']);
   const isAdmin = roleRow?.role === 'admin';
-  const isOwnerPending = booking.user_id === userData.user.id && booking.status === 'pending';
+  const isOwnerDeletable =
+    booking.user_id === userData.user.id && OWNER_DELETABLE_STATUSES.has(booking.status);
 
-  if (!isAdmin && !isOwnerPending) {
+  if (!isAdmin && !isOwnerDeletable) {
     return jsonResponse({ error: 'ไม่มีสิทธิ์ลบไฟล์ของรายการนี้' }, 403);
   }
 

@@ -1,43 +1,85 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1';
 
+const DAY_MS = 86_400_000;
+const BANGKOK_OFFSET_MS = 7 * 60 * 60 * 1000;
+const REJECTED_RETENTION_BUSINESS_DAYS = 5;
+
+/**
+ * Adds N business days (Monday–Friday, excluding Saturday & Sunday) in Asia/Bangkok (UTC+7).
+ */
+function addBusinessDaysBangkok(start: Date, businessDays: number): Date {
+  let cursorMs = start.getTime() + BANGKOK_OFFSET_MS;
+  let remainingMs = businessDays * DAY_MS;
+
+  while (remainingMs > 0) {
+    const dayOfWeek = new Date(cursorMs).getUTCDay(); // 0=Sun, 6=Sat in Asia/Bangkok
+    const dayStartMs = Math.floor(cursorMs / DAY_MS) * DAY_MS;
+    const nextDayStartMs = dayStartMs + DAY_MS;
+
+    if (dayOfWeek === 0 || dayOfWeek === 6) {
+      cursorMs = nextDayStartMs;
+      continue;
+    }
+
+    const availableTodayMs = nextDayStartMs - cursorMs;
+    if (remainingMs <= availableTodayMs) {
+      cursorMs += remainingMs;
+      remainingMs = 0;
+    } else {
+      remainingMs -= availableTodayMs;
+      cursorMs = nextDayStartMs;
+    }
+  }
+
+  return new Date(cursorMs - BANGKOK_OFFSET_MS);
+}
+
+function hasElapsedBusinessDays(
+  startIso: string | null | undefined,
+  businessDays: number,
+  now: Date
+): boolean {
+  if (!startIso) return false;
+  const parsed = new Date(startIso);
+  if (Number.isNaN(parsed.getTime())) return false;
+  return now.getTime() >= addBusinessDaysBangkok(parsed, businessDays).getTime();
+}
+
 async function trashDriveFiles(fileIds: string[]): Promise<number> {
   const appsScriptUrl = Deno.env.get('GOOGLE_APPS_SCRIPT_URL')?.trim();
   const appsScriptSecret = Deno.env.get('APPS_SCRIPT_SECRET')?.trim();
-  if (!appsScriptUrl || !appsScriptSecret || fileIds.length === 0) {
+  const uniqueIds = Array.from(new Set(fileIds.map((id) => id.trim()).filter(Boolean)));
+  if (!appsScriptUrl || !appsScriptSecret || uniqueIds.length === 0) {
     return 0;
   }
 
-  let trashedCount = 0;
-  for (const fileId of fileIds) {
-    try {
-      const res = await fetch(appsScriptUrl, {
-        method: 'POST',
-        redirect: 'follow',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'delete',
-          secret: appsScriptSecret,
-          fileId,
-        }),
-      });
-      const text = await res.text();
-      const parsed = JSON.parse(text) as { ok?: boolean };
-      if (res.ok && parsed.ok) {
-        trashedCount += 1;
-      } else {
-        console.error('[cleanup-retention] Failed to trash Drive file', {
-          fileId,
-          status: res.status,
-        });
-      }
-    } catch (err) {
-      console.error('[cleanup-retention] Error trashing Drive file', {
-        fileId,
-        message: err instanceof Error ? err.message : String(err),
-      });
+  try {
+    const res = await fetch(appsScriptUrl, {
+      method: 'POST',
+      redirect: 'follow',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'delete',
+        secret: appsScriptSecret,
+        fileIds: uniqueIds,
+      }),
+    });
+    const text = await res.text();
+    const parsed = JSON.parse(text) as { ok?: boolean; deleted?: string[] };
+    if (res.ok && parsed.ok) {
+      return Array.isArray(parsed.deleted) ? parsed.deleted.length : uniqueIds.length;
     }
+    console.error('[cleanup-retention] Failed to trash Drive files', {
+      count: uniqueIds.length,
+      status: res.status,
+    });
+  } catch (err) {
+    console.error('[cleanup-retention] Error trashing Drive files', {
+      count: uniqueIds.length,
+      message: err instanceof Error ? err.message : String(err),
+    });
   }
-  return trashedCount;
+  return 0;
 }
 
 Deno.serve(async (req: Request) => {
@@ -56,9 +98,9 @@ Deno.serve(async (req: Request) => {
   const retentionDays = Math.min(30, Math.max(14, Number.isFinite(rawRetention) ? rawRetention : 14));
 
   const supabase = createClient(supabaseUrl, serviceRoleKey);
-
-  const fileCutoff = new Date(Date.now() - retentionDays * 86_400_000).toISOString();
-  const rowCutoff = new Date(Date.now() - 180 * 86_400_000).toISOString();
+  const now = new Date();
+  const fileCutoff = new Date(now.getTime() - retentionDays * DAY_MS).toISOString();
+  const rowCutoff = new Date(now.getTime() - 180 * DAY_MS).toISOString();
 
   // 1. Delete Storage & Drive files 14-30d post-completion (keep booking row)
   const { data: expiredFileRows, error: fetchFilesErr } = await supabase
@@ -94,12 +136,49 @@ Deno.serve(async (req: Request) => {
         drive_file_url: null,
         slicer_drive_file_id: null,
         slicer_drive_url: null,
-        files_deleted_at: new Date().toISOString(),
+        files_deleted_at: now.toISOString(),
       })
       .eq('id', row.id);
   }
 
-  // 2. Delete booking rows older than 180 days (and any remaining Storage/Drive files)
+  // 2. Delete rejected bookings after 5 business days (Mon-Fri Asia/Bangkok) since rejected_at
+  //    (mirror trigger automatically removes deleted bookings from booking_queue_public)
+  const { data: rejectedRows, error: fetchRejectedErr } = await supabase
+    .from('bookings')
+    .select('id, rejected_at, created_at, file_path, slicer_image_path, drive_file_id, slicer_drive_file_id')
+    .eq('status', 'rejected');
+
+  if (fetchRejectedErr) {
+    return new Response(JSON.stringify({ error: fetchRejectedErr.message }), { status: 500 });
+  }
+
+  const expiredRejectedIds: string[] = [];
+  const rejectedStoragePaths: string[] = [];
+  const rejectedDriveIds: string[] = [];
+
+  for (const row of rejectedRows ?? []) {
+    const referenceTimestamp = row.rejected_at ?? row.created_at;
+    if (!hasElapsedBusinessDays(referenceTimestamp, REJECTED_RETENTION_BUSINESS_DAYS, now)) {
+      continue;
+    }
+    expiredRejectedIds.push(row.id);
+    if (row.file_path) rejectedStoragePaths.push(row.file_path);
+    if (row.slicer_image_path) rejectedStoragePaths.push(row.slicer_image_path);
+    if (row.drive_file_id) rejectedDriveIds.push(row.drive_file_id);
+    if (row.slicer_drive_file_id) rejectedDriveIds.push(row.slicer_drive_file_id);
+  }
+
+  if (rejectedStoragePaths.length > 0) {
+    const { error: rmErr } = await supabase.storage.from('3d-models').remove(rejectedStoragePaths);
+    if (!rmErr) deletedStorageFilesCount += rejectedStoragePaths.length;
+  }
+  trashedDriveFilesCount += await trashDriveFiles(rejectedDriveIds);
+
+  if (expiredRejectedIds.length > 0) {
+    await supabase.from('bookings').delete().in('id', expiredRejectedIds);
+  }
+
+  // 3. Delete booking rows older than 180 days (and any remaining Storage/Drive files)
   const { data: oldRows, error: fetchOldErr } = await supabase
     .from('bookings')
     .select('id, file_path, slicer_image_path, drive_file_id, slicer_drive_file_id')
@@ -122,7 +201,8 @@ Deno.serve(async (req: Request) => {
   }
 
   if (oldStoragePaths.length > 0) {
-    await supabase.storage.from('3d-models').remove(oldStoragePaths);
+    const { error: rmErr } = await supabase.storage.from('3d-models').remove(oldStoragePaths);
+    if (!rmErr) deletedStorageFilesCount += oldStoragePaths.length;
   }
   trashedDriveFilesCount += await trashDriveFiles(oldDriveIds);
 
@@ -134,7 +214,9 @@ Deno.serve(async (req: Request) => {
     JSON.stringify({
       ok: true,
       retentionDays,
+      rejectedBusinessDays: REJECTED_RETENTION_BUSINESS_DAYS,
       cleanedFileBookings: expiredFileRows?.length ?? 0,
+      deletedRejectedRows: expiredRejectedIds.length,
       deletedStorageFilesCount,
       trashedDriveFilesCount,
       deletedOldRows: oldIds.length,

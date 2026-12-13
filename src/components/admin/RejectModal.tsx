@@ -16,14 +16,18 @@ const PRESET_REASONS = [
 export function RejectModal({ booking, onClose, onConfirm }: RejectModalProps) {
   const [reason, setReason] = useState('');
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (!reason.trim()) return;
+    setError(null);
     setSaving(true);
     try {
       await onConfirm(reason.trim());
       onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'ไม่สามารถปฏิเสธคำขอได้');
     } finally {
       setSaving(false);
     }
@@ -36,6 +40,12 @@ export function RejectModal({ booking, onClose, onConfirm }: RejectModalProps) {
         className="lab-card animate-modal-pop max-h-[92dvh] w-full max-w-md space-y-4 overflow-y-auto rounded-3xl border-rose-200 p-5 shadow-2xl sm:p-6"
       >
         <h3 className="font-display-tight text-lg font-bold text-slate-900">ปฏิเสธคำขอ: {booking.project_title}</h3>
+
+        {error && (
+          <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-medium text-rose-700">
+            {error}
+          </div>
+        )}
 
         <div className="flex flex-wrap gap-2">
           {PRESET_REASONS.map((preset) => (
@@ -60,6 +70,9 @@ export function RejectModal({ booking, onClose, onConfirm }: RejectModalProps) {
             placeholder="ระบุเหตุผลให้นักเรียนทราบ..."
             className="lab-input px-3 py-2 text-base sm:text-sm"
           />
+          <p className="mt-1.5 text-[11px] text-slate-500">
+            เมื่อยืนยันปฏิเสธ ระบบจะลบไฟล์ที่แนบออกจาก Google Drive ทันที และลบรายการนี้อัตโนมัติหลังครบ 5 วันทำการ
+          </p>
         </div>
 
         <div className="grid grid-cols-2 gap-2 border-t border-slate-200/80 pt-3 sm:flex sm:justify-end">
