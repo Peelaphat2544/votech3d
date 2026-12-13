@@ -6,6 +6,7 @@ import { PendingQueuePanel } from '../components/admin/PendingQueuePanel';
 import { ActivePrintsPanel } from '../components/admin/ActivePrintsPanel';
 import { TermManagerPanel } from '../components/admin/TermManagerPanel';
 import { CsvExportPanel } from '../components/admin/CsvExportPanel';
+import lineOaQr from '../../poster_th_3_1.png';
 import {
   CalendarIcon,
   ClockIcon,
@@ -199,6 +200,29 @@ export function AdminPage() {
         {tab === 'terms' && <TermManagerPanel terms={terms} onRefresh={fetchAdminData} />}
         {tab === 'csv' && <CsvExportPanel bookings={bookings} terms={terms} />}
       </div>
+
+      <section className="glass-card rounded-3xl p-5 sm:p-6">
+        <div className="flex flex-col items-center gap-4 text-center sm:flex-row sm:text-left">
+          <div className="shrink-0 overflow-hidden rounded-2xl border border-slate-200 bg-white p-2 shadow-xs">
+            <img
+              src={lineOaQr}
+              alt="QR Code เพิ่มเพื่อน LINE OA แจ้งเตือน Votech 3D"
+              className="h-32 w-32 rounded-xl object-contain sm:h-36 sm:w-36"
+            />
+          </div>
+          <div className="space-y-1.5">
+            <span className="inline-flex items-center rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 ring-1 ring-emerald-200">
+              LINE OA แจ้งเตือนผู้ดูแล
+            </span>
+            <h2 className="font-display-tight text-base font-bold text-slate-900">
+              สแกนเพื่อรับแจ้งเตือนคิวพิมพ์ใหม่
+            </h2>
+            <p className="max-w-md text-xs leading-relaxed text-slate-600">
+              ครูและผู้ดูแลระบบสามารถสแกน QR Code นี้เพื่อเพิ่มเพื่อน LINE OA และรับการแจ้งเตือนทันทีเมื่อนักเรียนส่งคำขอจองเครื่องพิมพ์ 3 มิติ
+            </p>
+          </div>
+        </div>
+      </section>
     </div>
   );
 }
