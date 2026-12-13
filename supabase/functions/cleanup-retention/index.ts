@@ -62,16 +62,44 @@ async function trashDriveFiles(fileIds: string[]): Promise<number> {
         action: 'delete',
         secret: appsScriptSecret,
         fileIds: uniqueIds,
+        ...(uniqueIds.length === 1 ? { fileId: uniqueIds[0] } : {}),
       }),
     });
     const text = await res.text();
-    const parsed = JSON.parse(text) as { ok?: boolean; deleted?: string[] };
+    const parsed = JSON.parse(text) as { ok?: boolean; deleted?: string[] | boolean; error?: string };
     if (res.ok && parsed.ok) {
       return Array.isArray(parsed.deleted) ? parsed.deleted.length : uniqueIds.length;
     }
+
+    // Backwards-compatibility fallback for older Apps Script v1
+    if (uniqueIds.length > 1 && parsed?.error?.toLowerCase().includes('missing fileid')) {
+      let trashed = 0;
+      for (const fileId of uniqueIds) {
+        const singleRes = await fetch(appsScriptUrl, {
+          method: 'POST',
+          redirect: 'follow',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'delete',
+            secret: appsScriptSecret,
+            fileId,
+          }),
+        });
+        const singleText = await singleRes.text();
+        try {
+          const singleParsed = JSON.parse(singleText) as { ok?: boolean };
+          if (singleRes.ok && singleParsed.ok) trashed += 1;
+        } catch {
+          // ignore
+        }
+      }
+      return trashed;
+    }
+
     console.error('[cleanup-retention] Failed to trash Drive files', {
       count: uniqueIds.length,
       status: res.status,
+      error: parsed?.error ?? text.slice(0, 200),
     });
   } catch (err) {
     console.error('[cleanup-retention] Error trashing Drive files', {

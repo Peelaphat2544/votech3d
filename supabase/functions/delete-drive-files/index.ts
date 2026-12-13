@@ -56,6 +56,65 @@ async function verifyRollbackToken(
   return timingSafeEqual(providedHex, expectedHex);
 }
 
+function isAlreadyDeletedDriveError(message: string): boolean {
+  const lower = message.toLowerCase();
+  return (
+    lower.includes('no item with the given id') ||
+    lower.includes('not found') ||
+    lower.includes('cannot find') ||
+    lower.includes('file not found')
+  );
+}
+
+async function callAppsScriptDelete(
+  appsScriptUrl: string,
+  payload: Record<string, unknown>
+): Promise<{
+  httpStatus: number;
+  ok: boolean;
+  deletedCount: number;
+  skippedCount: number;
+  error?: string;
+}> {
+  const gasRes = await fetch(appsScriptUrl, {
+    method: 'POST',
+    redirect: 'follow',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+
+  const rawText = await gasRes.text();
+  let parsed: {
+    ok?: boolean;
+    deleted?: string[] | boolean;
+    skipped?: Array<{ fileId: string; reason: string }>;
+    error?: string;
+  } | null = null;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    parsed = null;
+  }
+
+  if (gasRes.ok && parsed?.ok) {
+    const deletedCount = Array.isArray(parsed.deleted)
+      ? parsed.deleted.length
+      : parsed.deleted
+        ? 1
+        : 0;
+    const skippedCount = Array.isArray(parsed.skipped) ? parsed.skipped.length : 0;
+    return { httpStatus: gasRes.status, ok: true, deletedCount, skippedCount };
+  }
+
+  return {
+    httpStatus: gasRes.status,
+    ok: false,
+    deletedCount: 0,
+    skippedCount: 0,
+    error: parsed?.error ?? rawText.slice(0, 300),
+  };
+}
+
 async function trashFilesInAppsScript(
   appsScriptUrl: string,
   appsScriptSecret: string,
@@ -66,43 +125,72 @@ async function trashFilesInAppsScript(
   | { ok: false; status: number; error: string }
 > {
   try {
-    const gasRes = await fetch(appsScriptUrl, {
-      method: 'POST',
-      redirect: 'follow',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        action: 'delete',
-        secret: appsScriptSecret,
-        fileIds,
-      }),
+    // 1. Try batch delete (passing fileId too when single file so both v1 & v2 Apps Script work)
+    const batchPayload: Record<string, unknown> = {
+      action: 'delete',
+      secret: appsScriptSecret,
+      fileIds,
+      ...(fileIds.length === 1 ? { fileId: fileIds[0] } : {}),
+    };
+
+    const batchRes = await callAppsScriptDelete(appsScriptUrl, batchPayload);
+    if (batchRes.ok) {
+      return {
+        ok: true,
+        deletedCount: batchRes.deletedCount,
+        skippedCount: batchRes.skippedCount,
+      };
+    }
+
+    // Treat already-deleted single file as skipped success
+    if (fileIds.length === 1 && batchRes.error && isAlreadyDeletedDriveError(batchRes.error)) {
+      return { ok: true, deletedCount: 0, skippedCount: 1 };
+    }
+
+    // 2. Backwards-compatibility fallback for older Apps Script v1 (expects single `fileId`)
+    if (
+      fileIds.length > 1 &&
+      batchRes.error &&
+      batchRes.error.toLowerCase().includes('missing fileid')
+    ) {
+      let deletedCount = 0;
+      let skippedCount = 0;
+      for (const fileId of fileIds) {
+        const singleRes = await callAppsScriptDelete(appsScriptUrl, {
+          action: 'delete',
+          secret: appsScriptSecret,
+          fileId,
+        });
+        if (singleRes.ok) {
+          deletedCount += 1;
+        } else if (singleRes.error && isAlreadyDeletedDriveError(singleRes.error)) {
+          skippedCount += 1;
+        } else {
+          console.error('[delete-drive-files] Apps Script single-file delete failed', {
+            status: singleRes.httpStatus,
+            contextId,
+            fileId,
+            error: singleRes.error,
+          });
+          return {
+            ok: false,
+            status: 502,
+            error: 'ลบไฟล์ใน Google Drive ไม่สำเร็จ',
+          };
+        }
+      }
+      return { ok: true, deletedCount, skippedCount };
+    }
+
+    console.error('[delete-drive-files] Apps Script delete failed', {
+      status: batchRes.httpStatus,
+      contextId,
+      error: batchRes.error,
     });
-
-    const rawText = await gasRes.text();
-    let parsed: {
-      ok?: boolean;
-      deleted?: string[];
-      skipped?: Array<{ fileId: string; reason: string }>;
-      error?: string;
-    } | null = null;
-    try {
-      parsed = JSON.parse(rawText);
-    } catch {
-      parsed = null;
-    }
-
-    if (!gasRes.ok || !parsed?.ok) {
-      console.error('[delete-drive-files] Apps Script delete failed', {
-        status: gasRes.status,
-        contextId,
-        error: parsed?.error ?? rawText.slice(0, 300),
-      });
-      return { ok: false, status: 502, error: 'ลบไฟล์ใน Google Drive ไม่สำเร็จ' };
-    }
-
     return {
-      ok: true,
-      deletedCount: Array.isArray(parsed.deleted) ? parsed.deleted.length : 0,
-      skippedCount: Array.isArray(parsed.skipped) ? parsed.skipped.length : 0,
+      ok: false,
+      status: 502,
+      error: 'ลบไฟล์ใน Google Drive ไม่สำเร็จ',
     };
   } catch (err) {
     console.error('[delete-drive-files] Unexpected error calling Apps Script', {
