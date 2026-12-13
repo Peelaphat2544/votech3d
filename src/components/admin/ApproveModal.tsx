@@ -117,10 +117,12 @@ export function ApproveModal({ booking, printers, onClose, onConfirm }: ApproveM
           </div>
           {(booking.requested_date || booking.requested_start_time) && (
             <p className="num-tabular mt-1 text-xs font-semibold text-blue-700">
-              ช่วงเวลาที่ผู้จองขอ:{' '}
+              {booking.requested_start_time ? 'วันและช่วงเวลาที่ผู้จองขอ:' : 'วันที่ผู้จองขอ:'}{' '}
               {[
                 booking.requested_date ? formatThaiDate(booking.requested_date) : '',
-                formatTimeRangeThai(booking.requested_start_time, booking.requested_end_time),
+                booking.requested_start_time
+                  ? formatTimeRangeThai(booking.requested_start_time, booking.requested_end_time)
+                  : 'รอครูประเมินเวลาพิมพ์',
               ]
                 .filter(Boolean)
                 .join(' • ')}

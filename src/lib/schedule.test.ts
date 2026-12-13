@@ -3,6 +3,7 @@ import {
   addBusinessDaysBangkok,
   bangkokLocalToIso,
   calculateEndTimeIso,
+  computeAutoEndTime,
   computeSuggestedEndTime,
   getDefaultWeekdayStartLocal,
   getNextWeekdayDateString,
@@ -10,6 +11,7 @@ import {
   isTimeWithinOperatingHours,
   isWeekend,
   suggestPrinterId,
+  validateBookingStartTime,
   validateBookingTimeRange,
 } from './schedule';
 
@@ -151,6 +153,29 @@ describe('09:00–18:00 operating hours & time slot validation', () => {
   it('computes suggested end times and clamps cleanly at 18:00', () => {
     expect(computeSuggestedEndTime('09:00', 95)).toBe('10:35');
     expect(computeSuggestedEndTime('16:30', 180)).toBe('18:00');
+  });
+
+  it('auto-calculates exact end times from start time and Slicer minutes', () => {
+    expect(computeAutoEndTime('09:00', 10)).toEqual({
+      endTime: '09:10',
+      exceedsClose: false,
+      projectedEndTime: '09:10',
+    });
+    expect(computeAutoEndTime('13:15', 95)).toEqual({
+      endTime: '14:50',
+      exceedsClose: false,
+      projectedEndTime: '14:50',
+    });
+    expect(computeAutoEndTime('16:30', 180)).toEqual({
+      endTime: '18:00',
+      exceedsClose: true,
+      projectedEndTime: '19:30',
+    });
+    expect(computeAutoEndTime('08:30', 60)).toBeNull();
+    expect(computeAutoEndTime('18:00', 60)).toBeNull();
+    expect(validateBookingStartTime('09:00')).toBeNull();
+    expect(validateBookingStartTime('17:59')).toBeNull();
+    expect(validateBookingStartTime('18:00')).toBe('สามารถจองเวลาได้เฉพาะช่วง 09:00 – 18:00 น.');
   });
 
   it('validates Asia/Bangkok operating hours for scheduled start times', () => {

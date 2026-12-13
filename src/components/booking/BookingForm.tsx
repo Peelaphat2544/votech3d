@@ -25,11 +25,11 @@ import {
 import {
   BOOKING_CLOSE_TIME,
   BOOKING_OPEN_TIME,
-  computeSuggestedEndTime,
+  computeAutoEndTime,
   getBangkokDateString,
   getNextWeekdayDateString,
   isWeekend,
-  parseTimeToMinutes,
+  validateBookingStartTime,
   validateBookingTimeRange,
 } from '../../lib/schedule';
 import { useAuth } from '../../hooks/useAuth';
@@ -126,10 +126,18 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
   const [requestedStartTime, setRequestedStartTime] = useState<string>(
     () => initialDraft?.requestedStartTime ?? BOOKING_OPEN_TIME
   );
-  const [requestedEndTime, setRequestedEndTime] = useState<string>(
-    () => initialDraft?.requestedEndTime ?? '10:30'
-  );
   const [estimatedMinutes, setEstimatedMinutes] = useState(initialDraft?.estimatedMinutes ?? '');
+
+  const parsedEstimatedMinutes = (() => {
+    const v = Number(estimatedMinutes);
+    return Number.isFinite(v) && v > 0 ? Math.round(v) : null;
+  })();
+
+  const autoEndResult =
+    option === 'A' && parsedEstimatedMinutes !== null
+      ? computeAutoEndTime(requestedStartTime, parsedEstimatedMinutes)
+      : null;
+  const computedEndTime = autoEndResult?.endTime ?? '';
   const [notes, setNotes] = useState(initialDraft?.notes ?? '');
   const [modelFile, setModelFile] = useState<File | null>(null);
   const [slicerImage, setSlicerImage] = useState<File | null>(null);
@@ -152,7 +160,7 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
       projectTitle,
       requestedDate,
       requestedStartTime,
-      requestedEndTime,
+      requestedEndTime: computedEndTime || undefined,
       estimatedMinutes,
       notes,
     });
@@ -164,7 +172,7 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
     projectTitle,
     requestedDate,
     requestedStartTime,
-    requestedEndTime,
+    computedEndTime,
     estimatedMinutes,
     notes,
   ]);
@@ -241,13 +249,12 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
   }
 
   const isRequestedDateWeekend = Boolean(requestedDate) && isWeekend(requestedDate);
-  const timeRangeError = validateBookingTimeRange(requestedStartTime, requestedEndTime);
-  const selectedSlotDurationMins = (() => {
-    if (timeRangeError) return null;
-    const s = parseTimeToMinutes(requestedStartTime);
-    const e = parseTimeToMinutes(requestedEndTime);
-    return s !== null && e !== null && e > s ? e - s : null;
-  })();
+  const startTimeError = option === 'A' ? validateBookingStartTime(requestedStartTime) : null;
+  const timeRangeError =
+    option === 'A'
+      ? startTimeError ??
+        (computedEndTime ? validateBookingTimeRange(requestedStartTime, computedEndTime) : null)
+      : null;
 
   function handleOptionChange(nextOption: BookingOption) {
     setOption(nextOption);
@@ -323,19 +330,33 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
       return;
     }
 
-    const slotError = validateBookingTimeRange(requestedStartTime, requestedEndTime);
-    if (slotError) {
-      setError(slotError);
-      return;
-    }
-
     let parsedMinutes: number | null = null;
+    let resolvedEndTime: string | null = null;
     if (option === 'A') {
       parsedMinutes = Number(estimatedMinutes);
       if (!Number.isFinite(parsedMinutes) || parsedMinutes <= 0) {
         setError('กรุณาระบุเวลาพิมพ์มากกว่า 0 นาที');
         return;
       }
+
+      const startErr = validateBookingStartTime(requestedStartTime);
+      if (startErr) {
+        setError(startErr);
+        return;
+      }
+
+      const calculated = computeAutoEndTime(requestedStartTime, parsedMinutes);
+      if (!calculated) {
+        setError('สามารถจองเวลาได้เฉพาะช่วง 09:00 – 18:00 น.');
+        return;
+      }
+
+      const slotError = validateBookingTimeRange(requestedStartTime, calculated.endTime);
+      if (slotError) {
+        setError(slotError);
+        return;
+      }
+      resolvedEndTime = calculated.endTime;
     }
 
     const fileError = validateBookingFiles(option, modelFile, slicerImage, parsedMinutes);
@@ -473,8 +494,8 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
           project_title: projectTitle.trim(),
           term_id: activeTerm?.id ?? null,
           requested_date: requestedDate,
-          requested_start_time: requestedStartTime,
-          requested_end_time: requestedEndTime,
+          requested_start_time: option === 'A' ? requestedStartTime : null,
+          requested_end_time: option === 'A' ? resolvedEndTime : null,
           option,
           print_mode: effectivePrintMode,
           estimated_minutes: parsedMinutes,
@@ -757,94 +778,96 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
               <p className="mt-1.5 text-xs font-semibold text-rose-600">
                 ไม่สามารถเลือกวันเสาร์และวันอาทิตย์ได้
               </p>
+            ) : option === 'B' ? (
+              <p className="mt-1.5 text-[11px] text-slate-500">
+                เลือกได้เฉพาะวันจันทร์–ศุกร์ แบบ B ไม่ต้องระบุช่วงเวลา ครูจะประเมินเวลาพิมพ์จากไฟล์ .stl ให้
+              </p>
             ) : (
               <p className="mt-1.5 text-[11px] text-slate-500">เลือกได้เฉพาะวันจันทร์ถึงวันศุกร์</p>
             )}
           </div>
 
-          <div className="sm:col-span-2">
-            <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
-              <label className="block text-xs font-semibold text-slate-700">
-                ช่วงเวลาที่ต้องการจอง 09:00 – 18:00 น. *
-              </label>
-              {selectedSlotDurationMins !== null && (
-                <span className="num-tabular rounded-full bg-blue-50 px-2.5 py-0.5 text-[11px] font-semibold text-blue-700">
-                  ช่วงเวลา {selectedSlotDurationMins} นาที
-                </span>
-              )}
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <span className="mb-1 block text-[11px] font-medium text-slate-500">เวลาเริ่มต้น</span>
-                <input
-                  type="time"
-                  required
-                  min={BOOKING_OPEN_TIME}
-                  max={BOOKING_CLOSE_TIME}
-                  value={requestedStartTime}
-                  onChange={(e) => {
-                    const nextStart = e.target.value;
-                    setRequestedStartTime(nextStart);
-                    const mins = Number(estimatedMinutes);
-                    if (option === 'A' && Number.isFinite(mins) && mins > 0) {
-                      setRequestedEndTime(computeSuggestedEndTime(nextStart, mins));
-                    }
-                  }}
-                  aria-invalid={Boolean(timeRangeError)}
-                  className={`lab-input num-tabular px-3.5 py-2.5 text-base sm:text-sm ${
-                    timeRangeError ? 'border-rose-400 bg-rose-50/40 focus:border-rose-500' : ''
-                  }`}
-                />
-              </div>
-              <div>
-                <span className="mb-1 block text-[11px] font-medium text-slate-500">เวลาสิ้นสุด</span>
-                <input
-                  type="time"
-                  required
-                  min={BOOKING_OPEN_TIME}
-                  max={BOOKING_CLOSE_TIME}
-                  value={requestedEndTime}
-                  onChange={(e) => setRequestedEndTime(e.target.value)}
-                  aria-invalid={Boolean(timeRangeError)}
-                  className={`lab-input num-tabular px-3.5 py-2.5 text-base sm:text-sm ${
-                    timeRangeError ? 'border-rose-400 bg-rose-50/40 focus:border-rose-500' : ''
-                  }`}
-                />
-              </div>
-            </div>
-            {timeRangeError ? (
-              <p className="mt-1.5 text-xs font-semibold text-rose-600">{timeRangeError}</p>
-            ) : option === 'B' && printMode === 'teacher' ? (
-              <p className="mt-1.5 text-[11px] text-amber-700">
-                ระบุช่วงเวลาอ้างอิงระหว่าง 09:00 ถึง 18:00 น. กรณีให้ครูพิมพ์ให้จะไม่การันตีเวลาเสร็จตามนัด
-              </p>
-            ) : (
-              <p className="mt-1.5 text-[11px] text-slate-500">
-                ระบุช่วงเวลาที่มาใช้งานเครื่องพิมพ์ได้ระหว่าง 09:00 ถึง 18:00 น.
-              </p>
-            )}
-          </div>
-
           {option === 'A' && (
-            <div className="sm:col-span-2">
-              <label className="mb-1.5 block text-xs font-semibold text-slate-700">เวลาพิมพ์เป็นนาที *</label>
-              <input
-                type="number"
-                min={1}
-                required
-                value={estimatedMinutes}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setEstimatedMinutes(val);
-                  const mins = Number(val);
-                  if (Number.isFinite(mins) && mins > 0 && requestedStartTime) {
-                    setRequestedEndTime(computeSuggestedEndTime(requestedStartTime, mins));
-                  }
-                }}
-                placeholder="เช่น 95"
-                className="lab-input num-tabular px-3.5 py-2.5 text-base sm:text-sm"
-              />
-            </div>
+            <>
+              <div className="sm:col-span-2">
+                <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                  เวลาพิมพ์เป็นนาที *
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  required
+                  value={estimatedMinutes}
+                  onChange={(e) => setEstimatedMinutes(e.target.value)}
+                  placeholder="เช่น 95"
+                  className="lab-input num-tabular px-3.5 py-2.5 text-base sm:text-sm"
+                />
+                <p className="mt-1.5 text-[11px] text-blue-700">
+                  ควรกรอกระยะเวลาพิมพ์ตามค่าที่คำนวณได้จากโปรแกรม Slicer
+                </p>
+              </div>
+
+              <div className="sm:col-span-2">
+                <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+                  <label className="block text-xs font-semibold text-slate-700">
+                    ช่วงเวลาที่ต้องการจอง 09:00 – 18:00 น. *
+                  </label>
+                  {parsedEstimatedMinutes !== null && (
+                    <span className="num-tabular rounded-full bg-blue-50 px-2.5 py-0.5 text-[11px] font-semibold text-blue-700">
+                      ระยะเวลาพิมพ์ {parsedEstimatedMinutes} นาที
+                    </span>
+                  )}
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <span className="mb-1 block text-[11px] font-medium text-slate-500">เวลาเริ่มต้น</span>
+                    <input
+                      type="time"
+                      required
+                      min={BOOKING_OPEN_TIME}
+                      max={BOOKING_CLOSE_TIME}
+                      value={requestedStartTime}
+                      onChange={(e) => setRequestedStartTime(e.target.value)}
+                      aria-invalid={Boolean(timeRangeError)}
+                      className={`lab-input num-tabular px-3.5 py-2.5 text-base sm:text-sm ${
+                        timeRangeError ? 'border-rose-400 bg-rose-50/40 focus:border-rose-500' : ''
+                      }`}
+                    />
+                  </div>
+                  <div>
+                    <div className="mb-1 flex items-center justify-between gap-1">
+                      <span className="text-[11px] font-medium text-slate-500">เวลาสิ้นสุด</span>
+                      <span className="rounded-full bg-blue-50 px-1.5 py-0.5 text-[10px] font-semibold text-blue-700">
+                        คำนวณอัตโนมัติ
+                      </span>
+                    </div>
+                    <div
+                      aria-live="polite"
+                      className={`num-tabular flex min-h-[44px] items-center justify-between rounded-xl border px-3.5 py-2.5 text-base font-bold sm:text-sm ${
+                        autoEndResult?.exceedsClose
+                          ? 'border-amber-300 bg-amber-50/80 text-amber-900'
+                          : computedEndTime
+                            ? 'border-blue-200 bg-blue-50/60 text-blue-800'
+                            : 'border-slate-200 bg-slate-50 text-slate-400'
+                      }`}
+                    >
+                      <span>{computedEndTime ? `${computedEndTime} น.` : 'รอระบุนาทีพิมพ์'}</span>
+                    </div>
+                  </div>
+                </div>
+                {timeRangeError ? (
+                  <p className="mt-1.5 text-xs font-semibold text-rose-600">{timeRangeError}</p>
+                ) : autoEndResult?.exceedsClose ? (
+                  <p className="num-tabular mt-1.5 text-[11px] font-medium text-amber-700">
+                    เวลาพิมพ์รวมเสร็จประมาณ {autoEndResult.projectedEndTime} น. ระบบกำหนดเวลาสิ้นสุดที่ 18:00 น. ให้อัตโนมัติ หรือลองเลือกเวลาเริ่มต้นให้เร็วขึ้น
+                  </p>
+                ) : (
+                  <p className="mt-1.5 text-[11px] text-blue-700">
+                    ระบบคำนวณเวลาสิ้นสุดให้อัตโนมัติจากเวลาเริ่มต้นและระยะเวลาพิมพ์จากโปรแกรม Slicer ภายในเวลา 09:00 – 18:00 น.
+                  </p>
+                )}
+              </div>
+            </>
           )}
         </div>
 

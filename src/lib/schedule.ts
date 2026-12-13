@@ -217,6 +217,56 @@ export function computeSuggestedEndTime(startTime: string, durationMinutes: numb
   return `${hh}:${mm}`;
 }
 
+export interface AutoEndTimeResult {
+  endTime: string;
+  exceedsClose: boolean;
+  projectedEndTime: string;
+}
+
+export function computeAutoEndTime(
+  startTime: string,
+  durationMinutes: number
+): AutoEndTimeResult | null {
+  const startMins = parseTimeToMinutes(startTime);
+  if (
+    startMins === null ||
+    startMins < BOOKING_OPEN_MINUTES ||
+    startMins >= BOOKING_CLOSE_MINUTES ||
+    !Number.isFinite(durationMinutes) ||
+    durationMinutes <= 0
+  ) {
+    return null;
+  }
+
+  const roundedDuration = Math.max(1, Math.round(durationMinutes));
+  const rawEndMins = startMins + roundedDuration;
+  const clampedEndMins = Math.min(BOOKING_CLOSE_MINUTES, rawEndMins);
+
+  const formatMins = (totalMins: number) => {
+    const wrapped = totalMins % (24 * 60);
+    const hh = String(Math.floor(wrapped / 60)).padStart(2, '0');
+    const mm = String(wrapped % 60).padStart(2, '0');
+    return `${hh}:${mm}`;
+  };
+
+  return {
+    endTime: formatMins(clampedEndMins),
+    exceedsClose: rawEndMins > BOOKING_CLOSE_MINUTES,
+    projectedEndTime: formatMins(rawEndMins),
+  };
+}
+
+export function validateBookingStartTime(startTime: string): string | null {
+  const startMins = parseTimeToMinutes(startTime);
+  if (startMins === null) {
+    return 'กรุณาระบุเวลาเริ่มต้น';
+  }
+  if (startMins < BOOKING_OPEN_MINUTES || startMins >= BOOKING_CLOSE_MINUTES) {
+    return 'สามารถจองเวลาได้เฉพาะช่วง 09:00 – 18:00 น.';
+  }
+  return null;
+}
+
 export function isTimeWithinOperatingHours(dateOrLocal: Date | string): boolean {
   const parsed = toBangkokDate(dateOrLocal);
   if (!parsed) return false;

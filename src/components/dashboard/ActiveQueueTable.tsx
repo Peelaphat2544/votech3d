@@ -86,7 +86,9 @@ export function ActiveQueueTable({ queue, loading }: { queue: PublicQueueItem[];
                         : item.requested_date || item.requested_start_time
                           ? [
                               item.requested_date ? formatThaiDate(item.requested_date) : '',
-                              formatTimeRangeThai(item.requested_start_time, item.requested_end_time),
+                              item.requested_start_time
+                                ? formatTimeRangeThai(item.requested_start_time, item.requested_end_time)
+                                : 'รอประเมินเวลา',
                             ]
                               .filter(Boolean)
                               .join(' • ')
@@ -144,7 +146,9 @@ export function ActiveQueueTable({ queue, loading }: { queue: PublicQueueItem[];
                             : item.requested_date || item.requested_start_time
                               ? [
                                   item.requested_date ? formatThaiDate(item.requested_date) : '',
-                                  formatTimeRangeThai(item.requested_start_time, item.requested_end_time),
+                                  item.requested_start_time
+                                    ? formatTimeRangeThai(item.requested_start_time, item.requested_end_time)
+                                    : 'รอประเมินเวลา',
                                 ]
                                   .filter(Boolean)
                                   .join(' • ')

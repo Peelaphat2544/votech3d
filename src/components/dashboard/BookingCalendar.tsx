@@ -494,7 +494,7 @@ export function BookingCalendar({
                     const st = STATUS_STYLE[ev.status];
                     const timeLabel =
                       formatTimeRangeThai(ev.startHHMM, ev.endHHMM) ||
-                      (ev.estimated_minutes ? `ประมาณ ${ev.estimated_minutes} นาที` : 'รอระบุเวลา');
+                      (ev.estimated_minutes ? `ประมาณ ${ev.estimated_minutes} นาที` : 'รอครูประเมินเวลา');
 
                     return (
                       <div
