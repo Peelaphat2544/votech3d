@@ -9,6 +9,7 @@ import {
   stepAsymptoticProgress,
   uploadBookingFileToDrive,
   validateBookingFiles,
+  validateSingleBookingFile,
 } from './storage';
 
 function makeMockFile(name: string, sizeBytes: number, type = 'application/octet-stream'): File {
@@ -88,6 +89,25 @@ describe('validateBookingFiles (25 MB Apps Script limit)', () => {
       'ภาพ Slicer รองรับเฉพาะ PNG, JPG หรือ WEBP'
     );
     expect(validateBookingFiles('A', stlFile, webpImg, 30)).toBeNull();
+  });
+
+  it('validates single files immediately on change for Android permissive file pickers', () => {
+    const upperStl = makeMockFile('BRACKET.STL', 2048);
+    const gcode = makeMockFile('print.gcode', 4096);
+    const pdf = makeMockFile('homework.pdf', 1024, 'application/pdf');
+    const oversized = makeMockFile('huge.stl', MAX_UPLOAD_FILE_SIZE_BYTES + 10);
+    const jpg = makeMockFile('preview.JPG', 4096, 'image/jpeg');
+    const heic = makeMockFile('photo.heic', 4096, 'image/heic');
+
+    expect(validateSingleBookingFile('model', 'A', upperStl)).toBeNull();
+    expect(validateSingleBookingFile('model', 'A', gcode)).toBeNull();
+    expect(validateSingleBookingFile('model', 'B', gcode)).toBe('แบบ B รองรับเฉพาะไฟล์ .stl เท่านั้น');
+    expect(validateSingleBookingFile('model', 'A', pdf)).toBe('แบบ A รองรับเฉพาะไฟล์ .stl หรือ .gcode');
+    expect(validateSingleBookingFile('model', 'A', oversized)).toBe('ขนาดไฟล์ต้องไม่เกิน 25 MB');
+    expect(validateSingleBookingFile('slicer', 'A', jpg)).toBeNull();
+    expect(validateSingleBookingFile('slicer', 'A', heic)).toBe(
+      'ภาพ Slicer รองรับเฉพาะ PNG, JPG หรือ WEBP'
+    );
   });
 });
 

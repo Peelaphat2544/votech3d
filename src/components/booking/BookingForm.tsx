@@ -10,8 +10,15 @@ import {
   stepAsymptoticProgress,
   uploadBookingFileToDrive,
   validateBookingFiles,
+  validateSingleBookingFile,
   type DriveUploadResult,
 } from '../../lib/storage';
+import {
+  clearBookingDraft,
+  isLineInAppBrowser,
+  loadBookingDraft,
+  saveBookingDraft,
+} from '../../lib/bookingDraft';
 import { getBangkokDateString, getNextWeekdayDateString, isWeekend } from '../../lib/schedule';
 import { useAuth } from '../../hooks/useAuth';
 import type { AcademicTerm, BookingOption } from '../../types/database';
@@ -58,9 +65,16 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
   const { user, profile } = useAuth();
   const navigate = useNavigate();
 
-  const [option, setOption] = useState<BookingOption>('A');
+  const minBookingDate = getBangkokDateString();
+  const initialDraftRef = useRef(loadBookingDraft(minBookingDate));
+  const initialDraft = initialDraftRef.current;
+
+  const [option, setOption] = useState<BookingOption>(initialDraft?.option ?? 'A');
   const [studentName, setStudentName] = useState<string>(
-    profile.fullName || (user?.user_metadata?.full_name as string | undefined) || ''
+    initialDraft?.studentName ||
+      profile.fullName ||
+      (user?.user_metadata?.full_name as string | undefined) ||
+      ''
   );
 
   useEffect(() => {
@@ -68,18 +82,37 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
       setStudentName((prev) => (prev.trim() ? prev : profile.fullName));
     }
   }, [profile.fullName]);
-  const [studentClass, setStudentClass] = useState('');
-  const [projectTitle, setProjectTitle] = useState('');
-  const [requestedDate, setRequestedDate] = useState<string>(() => getNextWeekdayDateString());
-  const [estimatedMinutes, setEstimatedMinutes] = useState('');
-  const [notes, setNotes] = useState('');
+
+  const [studentClass, setStudentClass] = useState(initialDraft?.studentClass ?? '');
+  const [projectTitle, setProjectTitle] = useState(initialDraft?.projectTitle ?? '');
+  const [requestedDate, setRequestedDate] = useState<string>(
+    () => initialDraft?.requestedDate ?? getNextWeekdayDateString()
+  );
+  const [estimatedMinutes, setEstimatedMinutes] = useState(initialDraft?.estimatedMinutes ?? '');
+  const [notes, setNotes] = useState(initialDraft?.notes ?? '');
   const [modelFile, setModelFile] = useState<File | null>(null);
   const [slicerImage, setSlicerImage] = useState<File | null>(null);
+  const [modelFileError, setModelFileError] = useState<string | null>(null);
+  const [slicerFileError, setSlicerFileError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmation, setConfirmation] = useState<BookingConfirmationData | null>(null);
   const [progressState, setProgressState] =
     useState<SubmissionProgressState>(INITIAL_PROGRESS_STATE);
+
+  const inLineBrowser = isLineInAppBrowser();
+
+  useEffect(() => {
+    saveBookingDraft({
+      option,
+      studentName,
+      studentClass,
+      projectTitle,
+      requestedDate,
+      estimatedMinutes,
+      notes,
+    });
+  }, [option, studentName, studentClass, projectTitle, requestedDate, estimatedMinutes, notes]);
 
   const submittingRef = useRef(false);
   const isMountedRef = useRef(true);
@@ -152,7 +185,57 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
   }
 
   const isRequestedDateWeekend = Boolean(requestedDate) && isWeekend(requestedDate);
-  const minBookingDate = getBangkokDateString();
+
+  function handleOptionChange(nextOption: BookingOption) {
+    setOption(nextOption);
+    setError(null);
+    setSlicerFileError(null);
+    if (modelFile) {
+      const recheckError = validateSingleBookingFile('model', nextOption, modelFile);
+      if (recheckError) {
+        setModelFile(null);
+        setModelFileError(recheckError);
+      } else {
+        setModelFileError(null);
+      }
+    } else {
+      setModelFileError(null);
+    }
+  }
+
+  function handleModelFileChange(file: File | null) {
+    setError(null);
+    if (!file) {
+      setModelFile(null);
+      setModelFileError(null);
+      return;
+    }
+    const validationError = validateSingleBookingFile('model', option, file);
+    if (validationError) {
+      setModelFile(null);
+      setModelFileError(validationError);
+      return;
+    }
+    setModelFileError(null);
+    setModelFile(file);
+  }
+
+  function handleSlicerImageChange(file: File | null) {
+    setError(null);
+    if (!file) {
+      setSlicerImage(null);
+      setSlicerFileError(null);
+      return;
+    }
+    const validationError = validateSingleBookingFile('slicer', option, file);
+    if (validationError) {
+      setSlicerImage(null);
+      setSlicerFileError(validationError);
+      return;
+    }
+    setSlicerFileError(null);
+    setSlicerImage(file);
+  }
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -212,24 +295,23 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
         projectTitle: projectTitle.trim(),
       };
 
-      const uploadQueue: Array<{ kind: 'model' | 'slicer'; file: File }> = [
-        { kind: 'model', file: modelFile! },
-      ];
+      // Upload sequentially (slicer image first, then 3D model) to halve peak Android WebView RAM
+      const uploadQueue: Array<{ kind: 'model' | 'slicer'; file: File }> = [];
       if (option === 'A' && slicerImage) {
         uploadQueue.push({ kind: 'slicer', file: slicerImage });
       }
+      uploadQueue.push({ kind: 'model', file: modelFile! });
 
       updateProgress(BOOKING_PROGRESS_RANGES.PREPARE_END, PROGRESS_TEXT.PREPARE);
       await waitMs(120);
 
-      // Stage 2: 15–70% — real XHR byte-level upload progress across model + optional slicer image
-      const trackers = uploadQueue.map((item) => ({
-        loaded: 0,
-        total: Math.max(1, item.file.size),
-        uploadDone: false,
-      }));
-      const initialTotalBytes = trackers.reduce((sum, t) => sum + t.total, 0);
-      let driveWaitPhaseStarted = false;
+      // Stage 2 (15–70%): real XHR byte-level upload progress across queued files
+      // Stage 3 (70–88%): smooth asymptotic progress while awaiting Google Drive storage
+      const initialTotalBytes = uploadQueue.reduce(
+        (sum, item) => sum + Math.max(1, item.file.size),
+        0
+      );
+      let completedBytesBeforeCurrent = 0;
 
       updateProgress(
         BOOKING_PROGRESS_RANGES.UPLOAD_START,
@@ -237,74 +319,63 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
         `0 KB / ${formatUploadBytes(initialTotalBytes)}`
       );
 
-      const startDriveStoragePhase = () => {
-        if (driveWaitPhaseStarted) return;
-        driveWaitPhaseStarted = true;
-        updateProgress(BOOKING_PROGRESS_RANGES.UPLOAD_END, PROGRESS_TEXT.DRIVE);
-        // Stage 3: 70–88% — smooth asymptotic progress while awaiting Edge Function / Apps Script
-        startAsymptoticProgress(87.5, PROGRESS_TEXT.DRIVE, 0.13, 280);
-      };
-
-      const uploadSettled = await Promise.allSettled(
-        uploadQueue.map((item, idx) =>
-          uploadBookingFileToDrive(item.file, item.kind, uploadMeta, {
-            accessToken,
-            signal: abortController.signal,
-            onProgress: ({ loaded, total }) => {
-              trackers[idx].loaded = loaded;
-              trackers[idx].total = Math.max(trackers[idx].total, total);
-              if (driveWaitPhaseStarted) return;
-
-              const sumLoaded = trackers.reduce((sum, t) => sum + t.loaded, 0);
-              const sumTotal = trackers.reduce((sum, t) => sum + t.total, 0);
-              const mapped = mapUploadBytesToProgress(
-                sumLoaded,
-                sumTotal,
-                BOOKING_PROGRESS_RANGES.UPLOAD_START,
-                BOOKING_PROGRESS_RANGES.UPLOAD_END
-              );
-              updateProgress(
-                mapped,
-                PROGRESS_TEXT.UPLOAD,
-                `${formatUploadBytes(sumLoaded)} / ${formatUploadBytes(sumTotal)}`
-              );
-            },
-            onUploadComplete: () => {
-              trackers[idx].uploadDone = true;
-              trackers[idx].loaded = trackers[idx].total;
-              if (trackers.every((t) => t.uploadDone)) {
-                startDriveStoragePhase();
-              }
-            },
-          })
-        )
-      );
-
-      stopAsymptoticProgress();
-
       let modelDrive: DriveUploadResult | null = null;
       let slicerDrive: DriveUploadResult | null = null;
-      let firstUploadError: Error | null = null;
 
-      for (let idx = 0; idx < uploadSettled.length; idx += 1) {
-        const outcome = uploadSettled[idx];
-        if (outcome.status === 'fulfilled') {
-          uploadedForRollback.push(outcome.value);
-          if (uploadQueue[idx].kind === 'model') {
-            modelDrive = outcome.value;
-          } else {
-            slicerDrive = outcome.value;
-          }
-        } else if (!firstUploadError) {
-          firstUploadError =
-            outcome.reason instanceof Error
-              ? outcome.reason
-              : new Error('อัปโหลดไฟล์ไปยัง Google Drive ไม่สำเร็จ');
+      for (let idx = 0; idx < uploadQueue.length; idx += 1) {
+        const item = uploadQueue[idx];
+        const isLastFile = idx === uploadQueue.length - 1;
+        let currentFileTotal = Math.max(1, item.file.size);
+
+        const uploaded = await uploadBookingFileToDrive(item.file, item.kind, uploadMeta, {
+          accessToken,
+          signal: abortController.signal,
+          onProgress: ({ loaded, total }) => {
+            currentFileTotal = Math.max(currentFileTotal, total);
+            const remainingBytes = uploadQueue
+              .slice(idx + 1)
+              .reduce((sum, next) => sum + Math.max(1, next.file.size), 0);
+            const dynamicTotal = Math.max(
+              initialTotalBytes,
+              completedBytesBeforeCurrent + currentFileTotal + remainingBytes
+            );
+            const combinedLoaded = Math.min(dynamicTotal, completedBytesBeforeCurrent + loaded);
+            const mapped = mapUploadBytesToProgress(
+              combinedLoaded,
+              dynamicTotal,
+              BOOKING_PROGRESS_RANGES.UPLOAD_START,
+              BOOKING_PROGRESS_RANGES.UPLOAD_END
+            );
+            updateProgress(
+              mapped,
+              PROGRESS_TEXT.UPLOAD,
+              `${formatUploadBytes(combinedLoaded)} / ${formatUploadBytes(dynamicTotal)}`
+            );
+          },
+          onUploadComplete: () => {
+            if (isLastFile) {
+              updateProgress(BOOKING_PROGRESS_RANGES.UPLOAD_END, PROGRESS_TEXT.DRIVE);
+              startAsymptoticProgress(87.5, PROGRESS_TEXT.DRIVE, 0.13, 280);
+            } else {
+              const softCeiling = Math.min(68, progressRef.current + 3);
+              startAsymptoticProgress(softCeiling, PROGRESS_TEXT.UPLOAD, 0.2, 260);
+            }
+          },
+        });
+
+        stopAsymptoticProgress();
+        uploadedForRollback.push(uploaded);
+        completedBytesBeforeCurrent += currentFileTotal;
+
+        if (item.kind === 'model') {
+          modelDrive = uploaded;
+        } else {
+          slicerDrive = uploaded;
         }
       }
 
-      if (firstUploadError || !modelDrive) {
-        throw firstUploadError ?? new Error('อัปโหลดไฟล์ไปยัง Google Drive ไม่สำเร็จ');
+      if (!modelDrive) {
+        throw new Error('อัปโหลดไฟล์ไปยัง Google Drive ไม่สำเร็จ');
       }
 
       updateProgress(BOOKING_PROGRESS_RANGES.DRIVE_END, PROGRESS_TEXT.DRIVE);
@@ -365,12 +436,15 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
         emailSent,
       });
 
-      // Reset inputs for optional next booking
+      // Reset inputs & clear draft for optional next booking
+      clearBookingDraft();
       setProjectTitle('');
       setEstimatedMinutes('');
       setNotes('');
       setModelFile(null);
       setSlicerImage(null);
+      setModelFileError(null);
+      setSlicerFileError(null);
     } catch (err) {
       stopAsymptoticProgress();
       if (uploadedForRollback.length > 0) {
@@ -404,7 +478,7 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
           <button
             type="button"
             disabled={submitting}
-            onClick={() => setOption('A')}
+            onClick={() => handleOptionChange('A')}
             className={`group inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-60 sm:px-3.5 ${
               option === 'A'
                 ? 'bg-white text-blue-700 shadow-xs'
@@ -417,7 +491,7 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
           <button
             type="button"
             disabled={submitting}
-            onClick={() => setOption('B')}
+            onClick={() => handleOptionChange('B')}
             className={`group inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-60 sm:px-3.5 ${
               option === 'B'
                 ? 'bg-white text-blue-700 shadow-xs'
@@ -429,6 +503,12 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
           </button>
         </div>
       </div>
+
+      {inLineBrowser && (
+        <div className="rounded-xl border border-blue-200/80 bg-blue-50/80 px-4 py-3 text-xs leading-relaxed text-blue-800">
+          กำลังเปิดผ่านเบราว์เซอร์ใน LINE หากเลือกไฟล์ขนาดใหญ่ไม่สำเร็จ แนะนำกดเมนูมุมขวาเพื่อเปิดใน Chrome
+        </div>
+      )}
 
       {error && (
         <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-700">
@@ -516,23 +596,26 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <FileDropzone
             label={option === 'A' ? 'ไฟล์โมเดล .stl หรือ .gcode *' : 'ไฟล์โมเดล .stl *'}
-            accept={option === 'A' ? '.stl,.gcode' : '.stl'}
             helperText={
               option === 'A'
                 ? 'เลือกไฟล์ .stl หรือ .gcode สูงสุด 25 MB'
                 : 'เลือกไฟล์ .stl สูงสุด 25 MB'
             }
             file={modelFile}
-            onChange={setModelFile}
+            errorMessage={modelFileError}
+            disabled={submitting}
+            onChange={handleModelFileChange}
           />
 
           {option === 'A' && (
             <FileDropzone
               label="ภาพหน้าจอ Slicer *"
-              accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp"
+              accept="image/*"
               helperText="เลือกภาพ PNG, JPG หรือ WEBP สูงสุด 25 MB"
               file={slicerImage}
-              onChange={setSlicerImage}
+              errorMessage={slicerFileError}
+              disabled={submitting}
+              onChange={handleSlicerImageChange}
             />
           )}
         </div>

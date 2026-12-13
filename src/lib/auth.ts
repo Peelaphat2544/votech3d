@@ -1,5 +1,6 @@
 import type { User } from '@supabase/supabase-js';
 import { supabase } from './supabase';
+import { clearBookingDraft } from './bookingDraft';
 import type { UserRole } from '../types/database';
 
 export const ALLOWED_DOMAIN = 'psuwit.ac.th';
@@ -87,5 +88,6 @@ export async function signInWithGooglePsuwit() {
 }
 
 export async function signOut() {
+  clearBookingDraft();
   return supabase.auth.signOut();
 }

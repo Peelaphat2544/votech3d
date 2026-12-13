@@ -10,7 +10,7 @@ interface ProtectedRouteProps {
 export function ProtectedRoute({ children, requireAdmin = false }: ProtectedRouteProps) {
   const { user, role, loading } = useAuth();
 
-  if (loading) {
+  if (loading && (!user || requireAdmin)) {
     return (
       <div className="flex min-h-[50vh] flex-col items-center justify-center gap-3 text-sm font-medium text-slate-500">
         <span className="h-6 w-6 animate-spin rounded-full border-2 border-slate-200 border-t-blue-600" />

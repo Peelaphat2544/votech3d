@@ -101,6 +101,40 @@ export function formatDriveFileName(
   return `${safeStudent}_${safeClass}_${safeProject}.${safeExt}`;
 }
 
+export function validateSingleBookingFile(
+  kind: 'model' | 'slicer',
+  option: BookingOption,
+  file: File
+): string | null {
+  if (file.size <= 0) {
+    return kind === 'slicer' ? 'ภาพ Slicer ที่เลือกไม่มีข้อมูล' : 'ไฟล์โมเดลที่เลือกไม่มีข้อมูล';
+  }
+
+  if (file.size > MAX_UPLOAD_FILE_SIZE_BYTES) {
+    return kind === 'slicer'
+      ? 'ขนาดไฟล์ภาพ Slicer ต้องไม่เกิน 25 MB'
+      : 'ขนาดไฟล์ต้องไม่เกิน 25 MB';
+  }
+
+  const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
+  if (kind === 'slicer') {
+    if (!(ALLOWED_SLICER_IMAGE_EXTS as readonly string[]).includes(ext)) {
+      return 'ภาพ Slicer รองรับเฉพาะ PNG, JPG หรือ WEBP';
+    }
+    return null;
+  }
+
+  if (option === 'A') {
+    if (!['stl', 'gcode'].includes(ext)) {
+      return 'แบบ A รองรับเฉพาะไฟล์ .stl หรือ .gcode';
+    }
+  } else if (ext !== 'stl') {
+    return 'แบบ B รองรับเฉพาะไฟล์ .stl เท่านั้น';
+  }
+
+  return null;
+}
+
 export function validateBookingFiles(
   option: BookingOption,
   modelFile: File | null,
@@ -111,40 +145,22 @@ export function validateBookingFiles(
     return 'กรุณาอัปโหลดไฟล์โมเดล 3 มิติ';
   }
 
-  if (modelFile.size <= 0) {
-    return 'ไฟล์โมเดลที่เลือกไม่มีข้อมูล';
+  const modelError = validateSingleBookingFile('model', option, modelFile);
+  if (modelError) {
+    return modelError;
   }
 
-  if (modelFile.size > MAX_UPLOAD_FILE_SIZE_BYTES) {
-    return 'ขนาดไฟล์ต้องไม่เกิน 25 MB';
-  }
-
-  const ext = modelFile.name.split('.').pop()?.toLowerCase() ?? '';
   if (option === 'A') {
-    if (!['stl', 'gcode'].includes(ext)) {
-      return 'แบบ A รองรับเฉพาะไฟล์ .stl หรือ .gcode';
-    }
     if (!slicerImage) {
       return 'แบบ A ต้องอัปโหลดภาพหน้าจอโปรแกรม Slicer ด้วย';
     }
-    if (slicerImage.size <= 0) {
-      return 'ภาพ Slicer ที่เลือกไม่มีข้อมูล';
-    }
-    if (slicerImage.size > MAX_UPLOAD_FILE_SIZE_BYTES) {
-      return 'ขนาดไฟล์ภาพ Slicer ต้องไม่เกิน 25 MB';
-    }
-    const slicerExt = slicerImage.name.split('.').pop()?.toLowerCase() ?? '';
-    if (!(ALLOWED_SLICER_IMAGE_EXTS as readonly string[]).includes(slicerExt)) {
-      return 'ภาพ Slicer รองรับเฉพาะ PNG, JPG หรือ WEBP';
+    const slicerError = validateSingleBookingFile('slicer', option, slicerImage);
+    if (slicerError) {
+      return slicerError;
     }
     if (!estimatedMinutes || estimatedMinutes <= 0) {
       return 'แบบ A ต้องระบุเวลาพิมพ์เป็นนาที';
     }
-  } else {
-    if (ext !== 'stl') {
-      return 'แบบ B รองรับเฉพาะไฟล์ .stl เท่านั้น';
-    }
-    // notes is optional for Option B
   }
 
   return null;
