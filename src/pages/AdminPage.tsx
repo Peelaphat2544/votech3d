@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
 import { deleteBookingDriveFiles } from '../lib/storage';
 import { useAuth } from '../hooks/useAuth';
@@ -9,8 +10,10 @@ import { ActivePrintsPanel } from '../components/admin/ActivePrintsPanel';
 import { TermManagerPanel } from '../components/admin/TermManagerPanel';
 import { CsvExportPanel } from '../components/admin/CsvExportPanel';
 import { AdminTeamPanel } from '../components/admin/AdminTeamPanel';
+import { AdminGuidePanel } from '../components/admin/AdminGuidePanel';
 import lineOaQr from '../../poster_th_3_1.png';
 import {
+  BookGuideIcon,
   CalendarIcon,
   ClockIcon,
   CsvExportIcon,
@@ -18,16 +21,53 @@ import {
   UserAdminIcon,
 } from '../components/icons/SvgIcons';
 
-type AdminTab = 'pending' | 'active' | 'terms' | 'csv' | 'admins';
+type AdminTab = 'pending' | 'active' | 'terms' | 'csv' | 'admins' | 'guide';
+
+const VALID_ADMIN_TABS: readonly AdminTab[] = [
+  'pending',
+  'active',
+  'terms',
+  'csv',
+  'admins',
+  'guide',
+];
+
+function parseAdminTabParam(value: string | null): AdminTab {
+  if (value && (VALID_ADMIN_TABS as readonly string[]).includes(value)) {
+    return value as AdminTab;
+  }
+  return 'pending';
+}
 
 export function AdminPage() {
   const { user, isOwner, refreshRole } = useAuth();
-  const [tab, setTab] = useState<AdminTab>('pending');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [tab, setTab] = useState<AdminTab>(() => parseAdminTabParam(searchParams.get('tab')));
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [terms, setTerms] = useState<AcademicTerm[]>([]);
   const [adminMembers, setAdminMembers] = useState<UserRoleRecord[]>([]);
   const [notice, setNotice] = useState<{ type: 'success' | 'warning'; text: string } | null>(null);
   const { printers, refresh: refreshPrinters } = usePrinters();
+
+  useEffect(() => {
+    const paramTab = searchParams.get('tab');
+    if (paramTab && (VALID_ADMIN_TABS as readonly string[]).includes(paramTab)) {
+      setTab(paramTab as AdminTab);
+    }
+  }, [searchParams]);
+
+  function handleSelectTab(nextTab: AdminTab) {
+    setTab(nextTab);
+    if (nextTab === 'pending') {
+      if (searchParams.has('tab')) {
+        const nextParams = new URLSearchParams(searchParams);
+        nextParams.delete('tab');
+        setSearchParams(nextParams, { replace: true });
+      }
+    } else {
+      setSearchParams({ tab: nextTab }, { replace: true });
+    }
+  }
 
   async function fetchAdminData() {
     const [{ data: bData }, { data: tData }, { data: mData }] = await Promise.all([
@@ -149,6 +189,7 @@ export function AdminPage() {
     { id: 'terms', label: 'ภาคเรียน', icon: CalendarIcon },
     { id: 'csv', label: 'ส่งออก CSV', icon: CsvExportIcon },
     { id: 'admins', label: 'ผู้ดูแลระบบ', count: adminMembers.length, icon: UserAdminIcon },
+    { id: 'guide', label: 'คู่มือผู้ดูแล', icon: BookGuideIcon },
   ];
 
   return (
@@ -169,7 +210,7 @@ export function AdminPage() {
               <button
                 key={t.id}
                 type="button"
-                onClick={() => setTab(t.id)}
+                onClick={() => handleSelectTab(t.id)}
                 className={`group inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition sm:px-3.5 ${
                   active
                     ? 'bg-white text-blue-700 shadow-xs'
@@ -243,6 +284,12 @@ export function AdminPage() {
             onRefresh={fetchAdminData}
             onOwnershipTransferred={refreshRole}
             onNotify={setNotice}
+          />
+        )}
+        {tab === 'guide' && (
+          <AdminGuidePanel
+            isOwner={isOwner}
+            onNavigateTab={(target) => handleSelectTab(target)}
           />
         )}
       </div>

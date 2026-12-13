@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { supabase } from '../../lib/supabase';
 import {
   BOOKING_PROGRESS_RANGES,
@@ -22,16 +22,32 @@ import {
   loadBookingDraft,
   saveBookingDraft,
 } from '../../lib/bookingDraft';
-import { getBangkokDateString, getNextWeekdayDateString, isWeekend } from '../../lib/schedule';
+import {
+  BOOKING_CLOSE_TIME,
+  BOOKING_OPEN_TIME,
+  computeSuggestedEndTime,
+  getBangkokDateString,
+  getNextWeekdayDateString,
+  isWeekend,
+  parseTimeToMinutes,
+  validateBookingTimeRange,
+} from '../../lib/schedule';
 import { useAuth } from '../../hooks/useAuth';
-import type { AcademicTerm, BookingOption } from '../../types/database';
+import type { AcademicTerm, BookingOption, PrintMode } from '../../types/database';
 import { FileDropzone } from './FileDropzone';
 import {
   BookingConfirmationModal,
   type BookingConfirmationData,
 } from './BookingConfirmationModal';
 import { PrintingProgressModal } from './PrintingProgressModal';
-import { CalendarIcon, FilamentSpoolIcon, SlicerLayersIcon } from '../icons/SvgIcons';
+import {
+  AlertTriangleIcon,
+  CalendarIcon,
+  FilamentSpoolIcon,
+  PrinterIcon,
+  SlicerLayersIcon,
+  UserAdminIcon,
+} from '../icons/SvgIcons';
 
 interface BookingFormProps {
   activeTerm: AcademicTerm | null;
@@ -71,12 +87,24 @@ function waitMs(ms: number): Promise<void> {
 export function BookingForm({ activeTerm }: BookingFormProps) {
   const { user, profile } = useAuth();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
 
   const minBookingDate = getBangkokDateString();
+  const queryDateParam = searchParams.get('date')?.trim() ?? '';
+  const validQueryDate =
+    /^\d{4}-\d{2}-\d{2}$/.test(queryDateParam) &&
+    queryDateParam >= minBookingDate &&
+    !isWeekend(queryDateParam)
+      ? queryDateParam
+      : null;
+
   const initialDraftRef = useRef(loadBookingDraft(minBookingDate));
   const initialDraft = initialDraftRef.current;
 
   const [option, setOption] = useState<BookingOption>(initialDraft?.option ?? 'A');
+  const [printMode, setPrintMode] = useState<PrintMode>(() =>
+    initialDraft?.option === 'B' && initialDraft?.printMode === 'teacher' ? 'teacher' : 'self'
+  );
   const [studentName, setStudentName] = useState<string>(
     initialDraft?.studentName ||
       profile.fullName ||
@@ -93,7 +121,13 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
   const [studentClass, setStudentClass] = useState(initialDraft?.studentClass ?? '');
   const [projectTitle, setProjectTitle] = useState(initialDraft?.projectTitle ?? '');
   const [requestedDate, setRequestedDate] = useState<string>(
-    () => initialDraft?.requestedDate ?? getNextWeekdayDateString()
+    () => validQueryDate ?? initialDraft?.requestedDate ?? getNextWeekdayDateString()
+  );
+  const [requestedStartTime, setRequestedStartTime] = useState<string>(
+    () => initialDraft?.requestedStartTime ?? BOOKING_OPEN_TIME
+  );
+  const [requestedEndTime, setRequestedEndTime] = useState<string>(
+    () => initialDraft?.requestedEndTime ?? '10:30'
   );
   const [estimatedMinutes, setEstimatedMinutes] = useState(initialDraft?.estimatedMinutes ?? '');
   const [notes, setNotes] = useState(initialDraft?.notes ?? '');
@@ -112,14 +146,28 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
   useEffect(() => {
     saveBookingDraft({
       option,
+      printMode: option === 'A' ? 'self' : printMode,
       studentName,
       studentClass,
       projectTitle,
       requestedDate,
+      requestedStartTime,
+      requestedEndTime,
       estimatedMinutes,
       notes,
     });
-  }, [option, studentName, studentClass, projectTitle, requestedDate, estimatedMinutes, notes]);
+  }, [
+    option,
+    printMode,
+    studentName,
+    studentClass,
+    projectTitle,
+    requestedDate,
+    requestedStartTime,
+    requestedEndTime,
+    estimatedMinutes,
+    notes,
+  ]);
 
   const submittingRef = useRef(false);
   const isMountedRef = useRef(true);
@@ -193,9 +241,19 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
   }
 
   const isRequestedDateWeekend = Boolean(requestedDate) && isWeekend(requestedDate);
+  const timeRangeError = validateBookingTimeRange(requestedStartTime, requestedEndTime);
+  const selectedSlotDurationMins = (() => {
+    if (timeRangeError) return null;
+    const s = parseTimeToMinutes(requestedStartTime);
+    const e = parseTimeToMinutes(requestedEndTime);
+    return s !== null && e !== null && e > s ? e - s : null;
+  })();
 
   function handleOptionChange(nextOption: BookingOption) {
     setOption(nextOption);
+    if (nextOption === 'A') {
+      setPrintMode('self');
+    }
     setError(null);
     setSlicerFileError(null);
     if (modelFile) {
@@ -265,6 +323,12 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
       return;
     }
 
+    const slotError = validateBookingTimeRange(requestedStartTime, requestedEndTime);
+    if (slotError) {
+      setError(slotError);
+      return;
+    }
+
     let parsedMinutes: number | null = null;
     if (option === 'A') {
       parsedMinutes = Number(estimatedMinutes);
@@ -299,12 +363,14 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
         projectTitle: projectTitle.trim(),
       };
 
-      // Upload sequentially (slicer image first, then 3D model) to halve peak Android WebView RAM
+      // Upload sequentially (slicer image first, then optional/required 3D model) to halve peak Android WebView RAM
       const uploadQueue: Array<{ kind: 'model' | 'slicer'; file: File }> = [];
       if (option === 'A' && slicerImage) {
         uploadQueue.push({ kind: 'slicer', file: slicerImage });
       }
-      uploadQueue.push({ kind: 'model', file: modelFile! });
+      if (modelFile) {
+        uploadQueue.push({ kind: 'model', file: modelFile });
+      }
 
       updateProgress(BOOKING_PROGRESS_RANGES.PREPARE_END, PROGRESS_TEXT.PREPARE);
       await waitMs(120);
@@ -378,8 +444,14 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
         }
       }
 
-      if (!modelDrive) {
-        throw new Error('อัปโหลดไฟล์ไปยัง Google Drive ไม่สำเร็จ');
+      if (option === 'B' && !modelDrive) {
+        throw new Error('อัปโหลดไฟล์โมเดลไปยัง Google Drive ไม่สำเร็จ');
+      }
+      if (option === 'A' && !slicerDrive) {
+        throw new Error('อัปโหลดภาพ Slicer ไปยัง Google Drive ไม่สำเร็จ');
+      }
+      if (modelFile && !modelDrive) {
+        throw new Error('อัปโหลดไฟล์โมเดลไปยัง Google Drive ไม่สำเร็จ');
       }
 
       updateProgress(BOOKING_PROGRESS_RANGES.DRIVE_END, PROGRESS_TEXT.DRIVE);
@@ -387,6 +459,8 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
       // Stage 4: 88–96% — inserting the booking record into Supabase
       updateProgress(89, PROGRESS_TEXT.SAVE);
       startAsymptoticProgress(95, PROGRESS_TEXT.SAVE, 0.24, 200);
+
+      const effectivePrintMode: PrintMode = option === 'A' ? 'self' : printMode;
 
       const { data: inserted, error: insertError } = await supabase
         .from('bookings')
@@ -399,17 +473,20 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
           project_title: projectTitle.trim(),
           term_id: activeTerm?.id ?? null,
           requested_date: requestedDate,
+          requested_start_time: requestedStartTime,
+          requested_end_time: requestedEndTime,
           option,
+          print_mode: effectivePrintMode,
           estimated_minutes: parsedMinutes,
           notes: notes.trim() || null,
           file_path: null,
           slicer_image_path: null,
-          drive_file_id: modelDrive.fileId,
-          drive_file_url: modelDrive.fileUrl,
+          drive_file_id: modelDrive?.fileId ?? null,
+          drive_file_url: modelDrive?.fileUrl ?? null,
           slicer_drive_file_id: slicerDrive?.fileId ?? null,
           slicer_drive_url: slicerDrive?.fileUrl ?? null,
         })
-        .select('id, pickup_code, student_email, student_class, project_title, option')
+        .select('id, pickup_code, student_email, student_class, project_title, option, print_mode')
         .single();
 
       stopAsymptoticProgress();
@@ -437,6 +514,7 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
         studentClass: inserted.student_class,
         studentEmail: inserted.student_email,
         option: inserted.option as BookingOption,
+        printMode: (inserted.print_mode as PrintMode) ?? effectivePrintMode,
         emailSent,
       });
 
@@ -485,7 +563,11 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
           <h2 className="font-display-tight text-xl font-bold text-slate-900">จองคิวพิมพ์ 3 มิติ</h2>
           <p className="num-tabular mt-1 inline-flex items-center gap-1.5 text-xs font-medium text-slate-500">
             <CalendarIcon className="h-3.5 w-3.5 text-blue-600" />
-            <span>{activeTerm ? activeTerm.name : 'เปิดรับจองวันจันทร์–ศุกร์'}</span>
+            <span>
+              {activeTerm
+                ? `${activeTerm.name} • เปิดจอง 09:00 – 18:00 น.`
+                : 'เปิดรับจองวันจันทร์–ศุกร์ เวลา 09:00 – 18:00 น.'}
+            </span>
           </p>
         </div>
 
@@ -557,6 +639,94 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
       </div>
 
       <div key={option} className="animate-tab-fade space-y-5">
+        {option === 'A' ? (
+          <div className="flex items-start gap-3 rounded-2xl border border-blue-200/85 bg-blue-50/75 px-4 py-3.5 text-xs leading-relaxed text-blue-900">
+            <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-white text-blue-600 shadow-2xs ring-1 ring-blue-200/80">
+              <PrinterIcon className="h-4 w-4" />
+            </div>
+            <div className="space-y-0.5">
+              <p className="font-bold text-blue-950">แบบ A • นักเรียนมาใช้งานเครื่องพิมพ์ด้วยตนเอง</p>
+              <p className="text-blue-800/90">
+                กรุณามาใช้งานเครื่องพิมพ์ด้วยตนเองตามวันและเวลาที่จองไว้ โดยแนบภาพหน้าจอ Slicer พร้อมเวลาพิมพ์ ไม่จำเป็นต้องแนบไฟล์ .stl
+              </p>
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-2.5 rounded-2xl border border-slate-200/85 bg-slate-50/70 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="text-xs font-bold text-slate-800">เลือกรูปแบบการพิมพ์สำหรับแบบ B *</label>
+              <span className="text-[11px] font-medium text-slate-500">เลือกได้ 1 ตัวเลือก</span>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => setPrintMode('self')}
+                aria-pressed={printMode === 'self'}
+                className={`flex min-h-[56px] items-start gap-3 rounded-xl border p-3.5 text-left transition disabled:cursor-not-allowed disabled:opacity-60 ${
+                  printMode === 'self'
+                    ? 'border-blue-500 bg-white shadow-xs ring-2 ring-blue-200/80'
+                    : 'border-slate-200 bg-white/75 hover:border-blue-300 hover:bg-white'
+                }`}
+              >
+                <div
+                  className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
+                    printMode === 'self'
+                      ? 'bg-blue-600 text-white'
+                      : 'bg-slate-100 text-slate-500'
+                  }`}
+                >
+                  <PrinterIcon className="h-4 w-4" />
+                </div>
+                <div className="min-w-0 space-y-0.5">
+                  <p className="text-xs font-bold text-slate-900">มาพิมพ์ด้วยตนเอง</p>
+                  <p className="text-[11px] leading-relaxed text-slate-600">
+                    มาใช้งานเครื่องพิมพ์ด้วยตนเองตามวันและเวลาที่จองไว้
+                  </p>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => setPrintMode('teacher')}
+                aria-pressed={printMode === 'teacher'}
+                className={`flex min-h-[56px] items-start gap-3 rounded-xl border p-3.5 text-left transition disabled:cursor-not-allowed disabled:opacity-60 ${
+                  printMode === 'teacher'
+                    ? 'border-amber-500 bg-white shadow-xs ring-2 ring-amber-200/80'
+                    : 'border-slate-200 bg-white/75 hover:border-amber-300 hover:bg-white'
+                }`}
+              >
+                <div
+                  className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
+                    printMode === 'teacher'
+                      ? 'bg-amber-500 text-white'
+                      : 'bg-slate-100 text-slate-500'
+                  }`}
+                >
+                  <UserAdminIcon className="h-4 w-4" />
+                </div>
+                <div className="min-w-0 space-y-0.5">
+                  <p className="text-xs font-bold text-slate-900">ให้ครูพิมพ์ให้</p>
+                  <p className="text-[11px] leading-relaxed text-slate-600">
+                    ฝากครูดำเนินการพิมพ์ให้แทน ไม่การันตีตามวันเวลาที่กำหนด
+                  </p>
+                </div>
+              </button>
+            </div>
+
+            {printMode === 'teacher' && (
+              <div className="flex items-start gap-2.5 rounded-xl border border-amber-200/90 bg-amber-50/95 px-3.5 py-2.5 text-xs leading-relaxed text-amber-900">
+                <AlertTriangleIcon className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                <span>
+                  กรณีเลือกให้ครูพิมพ์ให้ ระบบไม่สามารถการันตีว่าจะได้รับชิ้นงานตรงตามวันและเวลาที่กำหนด ครูจะจัดพิมพ์ตามความเหมาะสมของคิวงาน
+                </span>
+              </div>
+            )}
+          </div>
+        )}
+
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div>
             <label className="mb-1.5 block text-xs font-semibold text-slate-700">ชื่อชิ้นงาน *</label>
@@ -592,6 +762,69 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
             )}
           </div>
 
+          <div className="sm:col-span-2">
+            <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+              <label className="block text-xs font-semibold text-slate-700">
+                ช่วงเวลาที่ต้องการจอง 09:00 – 18:00 น. *
+              </label>
+              {selectedSlotDurationMins !== null && (
+                <span className="num-tabular rounded-full bg-blue-50 px-2.5 py-0.5 text-[11px] font-semibold text-blue-700">
+                  ช่วงเวลา {selectedSlotDurationMins} นาที
+                </span>
+              )}
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <span className="mb-1 block text-[11px] font-medium text-slate-500">เวลาเริ่มต้น</span>
+                <input
+                  type="time"
+                  required
+                  min={BOOKING_OPEN_TIME}
+                  max={BOOKING_CLOSE_TIME}
+                  value={requestedStartTime}
+                  onChange={(e) => {
+                    const nextStart = e.target.value;
+                    setRequestedStartTime(nextStart);
+                    const mins = Number(estimatedMinutes);
+                    if (option === 'A' && Number.isFinite(mins) && mins > 0) {
+                      setRequestedEndTime(computeSuggestedEndTime(nextStart, mins));
+                    }
+                  }}
+                  aria-invalid={Boolean(timeRangeError)}
+                  className={`lab-input num-tabular px-3.5 py-2.5 text-base sm:text-sm ${
+                    timeRangeError ? 'border-rose-400 bg-rose-50/40 focus:border-rose-500' : ''
+                  }`}
+                />
+              </div>
+              <div>
+                <span className="mb-1 block text-[11px] font-medium text-slate-500">เวลาสิ้นสุด</span>
+                <input
+                  type="time"
+                  required
+                  min={BOOKING_OPEN_TIME}
+                  max={BOOKING_CLOSE_TIME}
+                  value={requestedEndTime}
+                  onChange={(e) => setRequestedEndTime(e.target.value)}
+                  aria-invalid={Boolean(timeRangeError)}
+                  className={`lab-input num-tabular px-3.5 py-2.5 text-base sm:text-sm ${
+                    timeRangeError ? 'border-rose-400 bg-rose-50/40 focus:border-rose-500' : ''
+                  }`}
+                />
+              </div>
+            </div>
+            {timeRangeError ? (
+              <p className="mt-1.5 text-xs font-semibold text-rose-600">{timeRangeError}</p>
+            ) : option === 'B' && printMode === 'teacher' ? (
+              <p className="mt-1.5 text-[11px] text-amber-700">
+                ระบุช่วงเวลาอ้างอิงระหว่าง 09:00 ถึง 18:00 น. กรณีให้ครูพิมพ์ให้จะไม่การันตีเวลาเสร็จตามนัด
+              </p>
+            ) : (
+              <p className="mt-1.5 text-[11px] text-slate-500">
+                ระบุช่วงเวลาที่มาใช้งานเครื่องพิมพ์ได้ระหว่าง 09:00 ถึง 18:00 น.
+              </p>
+            )}
+          </div>
+
           {option === 'A' && (
             <div className="sm:col-span-2">
               <label className="mb-1.5 block text-xs font-semibold text-slate-700">เวลาพิมพ์เป็นนาที *</label>
@@ -600,7 +833,14 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
                 min={1}
                 required
                 value={estimatedMinutes}
-                onChange={(e) => setEstimatedMinutes(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setEstimatedMinutes(val);
+                  const mins = Number(val);
+                  if (Number.isFinite(mins) && mins > 0 && requestedStartTime) {
+                    setRequestedEndTime(computeSuggestedEndTime(requestedStartTime, mins));
+                  }
+                }}
                 placeholder="เช่น 95"
                 className="lab-input num-tabular px-3.5 py-2.5 text-base sm:text-sm"
               />
@@ -609,28 +849,34 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
         </div>
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <FileDropzone
-            label={option === 'A' ? 'ไฟล์โมเดล .stl หรือ .gcode *' : 'ไฟล์โมเดล .stl *'}
-            helperText={
-              option === 'A'
-                ? 'เลือกไฟล์ .stl หรือ .gcode สูงสุด 25 MB'
-                : 'เลือกไฟล์ .stl สูงสุด 25 MB'
-            }
-            file={modelFile}
-            errorMessage={modelFileError}
-            disabled={submitting}
-            onChange={handleModelFileChange}
-          />
-
-          {option === 'A' && (
+          {option === 'A' ? (
+            <>
+              <FileDropzone
+                label="ภาพหน้าจอ Slicer *"
+                accept="image/*"
+                helperText="เลือกภาพ PNG, JPG หรือ WEBP สูงสุด 25 MB"
+                file={slicerImage}
+                errorMessage={slicerFileError}
+                disabled={submitting}
+                onChange={handleSlicerImageChange}
+              />
+              <FileDropzone
+                label="ไฟล์โมเดล .stl หรือ .gcode เพิ่มเติม"
+                helperText="ไม่จำเป็นต้องส่งไฟล์ในแบบ A หรือแนบเพิ่มได้สูงสุด 25 MB"
+                file={modelFile}
+                errorMessage={modelFileError}
+                disabled={submitting}
+                onChange={handleModelFileChange}
+              />
+            </>
+          ) : (
             <FileDropzone
-              label="ภาพหน้าจอ Slicer *"
-              accept="image/*"
-              helperText="เลือกภาพ PNG, JPG หรือ WEBP สูงสุด 25 MB"
-              file={slicerImage}
-              errorMessage={slicerFileError}
+              label="ไฟล์โมเดล .stl *"
+              helperText="เลือกไฟล์ .stl สูงสุด 25 MB"
+              file={modelFile}
+              errorMessage={modelFileError}
               disabled={submitting}
-              onChange={handleSlicerImageChange}
+              onChange={handleModelFileChange}
             />
           )}
         </div>
@@ -650,7 +896,7 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
       <div className="flex justify-end border-t border-slate-200/80 pt-4">
         <button
           type="submit"
-          disabled={submitting || isRequestedDateWeekend}
+          disabled={submitting || isRequestedDateWeekend || Boolean(timeRangeError)}
           className="lab-btn-primary inline-flex min-h-[48px] w-full items-center justify-center rounded-xl px-6 py-3 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
         >
           {submitting ? 'กำลังส่งคำขอ...' : 'ส่งคำขอจองคิว'}

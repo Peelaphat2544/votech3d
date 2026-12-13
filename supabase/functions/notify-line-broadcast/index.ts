@@ -4,9 +4,29 @@ interface BookingRecord {
   student_class: string;
   project_title: string;
   option: 'A' | 'B';
+  print_mode?: 'self' | 'teacher' | null;
+  requested_date?: string | null;
+  requested_start_time?: string | null;
+  requested_end_time?: string | null;
   estimated_minutes?: number | null;
   drive_file_url?: string | null;
   slicer_drive_url?: string | null;
+}
+
+function formatShortTime(t?: string | null): string {
+  if (!t) return '';
+  const m = t.trim().match(/^(\d{2}:\d{2})/);
+  return m ? m[1] : '';
+}
+
+function formatThaiDate(dateStr?: string | null): string {
+  if (!dateStr) return '';
+  const [y, m, d] = dateStr.split('-').map(Number);
+  if (!y || !m || !d) return dateStr;
+  return new Intl.DateTimeFormat('th-TH', {
+    timeZone: 'Asia/Bangkok',
+    dateStyle: 'medium',
+  }).format(new Date(Date.UTC(y, m - 1, d, 5, 0, 0)));
 }
 
 type TokenResult =
@@ -164,12 +184,31 @@ Deno.serve(async (req: Request) => {
         : 'แบบ A'
       : 'แบบ B • รอประเมินเวลา';
 
+  const printModeText =
+    record.option === 'B' && record.print_mode === 'teacher'
+      ? 'ให้ครูพิมพ์ให้ • ไม่การันตีตามวันเวลาที่กำหนด'
+      : 'นักเรียนมาพิมพ์ด้วยตนเองตามนัด';
+
   const messageLines = [
     'Votech 3D แจ้งเตือนคำขอจองคิวใหม่',
     `ชิ้นงาน: ${record.project_title.trim()}`,
     `ผู้จอง: ${record.student_name.trim()} • ${record.student_class.trim()}`,
     `รูปแบบ: ${optionText}`,
+    `การพิมพ์: ${printModeText}`,
   ];
+
+  const reqDateText = formatThaiDate(record.requested_date);
+  const reqStartText = formatShortTime(record.requested_start_time);
+  const reqEndText = formatShortTime(record.requested_end_time);
+  if (reqDateText || (reqStartText && reqEndText)) {
+    const slot = [
+      reqDateText,
+      reqStartText && reqEndText ? `${reqStartText} – ${reqEndText} น.` : '',
+    ]
+      .filter(Boolean)
+      .join(' • ');
+    messageLines.push(`ช่วงเวลาที่จอง: ${slot}`);
+  }
 
   if (typeof record.drive_file_url === 'string' && record.drive_file_url.trim()) {
     messageLines.push(`ไฟล์โมเดล: ${record.drive_file_url.trim()}`);

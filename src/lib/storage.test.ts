@@ -91,6 +91,16 @@ describe('validateBookingFiles (25 MB Apps Script limit)', () => {
     expect(validateBookingFiles('A', stlFile, webpImg, 30)).toBeNull();
   });
 
+  it('allows Option A without a 3D model file while still requiring model file for Option B', () => {
+    const slicerPng = makeMockFile('slicer.png', 2048, 'image/png');
+
+    expect(validateBookingFiles('A', null, slicerPng, 75)).toBeNull();
+    expect(validateBookingFiles('A', null, null, 75)).toBe(
+      'แบบ A ต้องอัปโหลดภาพหน้าจอโปรแกรม Slicer ด้วย'
+    );
+    expect(validateBookingFiles('B', null, null, null)).toBe('กรุณาอัปโหลดไฟล์โมเดล 3 มิติ');
+  });
+
   it('validates single files immediately on change for Android permissive file pickers', () => {
     const upperStl = makeMockFile('BRACKET.STL', 2048);
     const gcode = makeMockFile('print.gcode', 4096);

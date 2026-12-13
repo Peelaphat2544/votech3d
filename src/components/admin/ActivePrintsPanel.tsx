@@ -1,9 +1,13 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { formatThaiDateTime } from '../../lib/schedule';
 import type { Booking, Printer, PrinterStatus } from '../../types/database';
-import { CheckCircleIcon, PrinterIcon } from '../icons/SvgIcons';
+import { CalendarIcon, CheckCircleIcon, PrinterIcon, SlicerLayersIcon } from '../icons/SvgIcons';
 import { ConfirmModal } from '../ui/ConfirmModal';
 import { VerifyPickupModal } from './VerifyPickupModal';
+import {
+  BookingCalendar,
+  mapAdminBookingsToCalendarItems,
+} from '../dashboard/BookingCalendar';
 
 interface ActivePrintsPanelProps {
   bookings: Booking[];
@@ -26,7 +30,9 @@ export function ActivePrintsPanel({
   } | null>(null);
   const [closing, setClosing] = useState(false);
   const [verifyError, setVerifyError] = useState<string | null>(null);
+  const [viewMode, setViewMode] = useState<'list' | 'calendar'>('list');
   const approved = bookings.filter((b) => b.status === 'approved');
+  const calendarItems = useMemo(() => mapAdminBookingsToCalendarItems(bookings), [bookings]);
 
   async function handleConfirmClose() {
     if (!pendingClose) return;
@@ -71,13 +77,49 @@ export function ActivePrintsPanel({
       </div>
 
       <div className="space-y-3">
-        <div className="flex items-center gap-2">
-          <h3 className="font-display-tight text-sm font-bold text-slate-900">คิวที่อนุมัติแล้ว</h3>
-          <span className="num-tabular rounded-full bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-blue-700">
-            {approved.length}
-          </span>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <h3 className="font-display-tight text-sm font-bold text-slate-900">คิวที่อนุมัติแล้ว</h3>
+            <span className="num-tabular rounded-full bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-blue-700">
+              {approved.length}
+            </span>
+          </div>
+
+          <div className="inline-flex rounded-xl border border-slate-200/80 bg-slate-100/90 p-1">
+            <button
+              type="button"
+              onClick={() => setViewMode('list')}
+              className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                viewMode === 'list'
+                  ? 'bg-white text-blue-700 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <SlicerLayersIcon className="h-3.5 w-3.5" />
+              <span>รายการ</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('calendar')}
+              className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                viewMode === 'calendar'
+                  ? 'bg-white text-blue-700 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <CalendarIcon className="h-3.5 w-3.5" />
+              <span>ปฏิทิน</span>
+            </button>
+          </div>
         </div>
-        {approved.length === 0 ? (
+
+        {viewMode === 'calendar' ? (
+          <BookingCalendar
+            items={calendarItems}
+            showBookCta={false}
+            title="ปฏิทินตารางพิมพ์ทั้งหมด"
+          />
+        ) : approved.length === 0 ? (
           <div className="lab-card rounded-2xl p-8 text-center text-sm text-slate-500">
             ไม่มีคิวที่กำลังพิมพ์
           </div>
@@ -88,9 +130,20 @@ export function ActivePrintsPanel({
               className="lab-card lab-card-hover flex flex-col justify-between gap-3.5 rounded-2xl p-4 sm:flex-row sm:items-center"
             >
               <div className="min-w-0">
-                <p className="num-tabular text-sm font-bold text-slate-900">
-                  เครื่องที่ {b.printer_id} • {b.project_title}
-                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="num-tabular text-sm font-bold text-slate-900">
+                    เครื่องที่ {b.printer_id} • {b.project_title}
+                  </p>
+                  <span
+                    className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                      b.option === 'B' && b.print_mode === 'teacher'
+                        ? 'border-amber-200 bg-amber-50 text-amber-800'
+                        : 'border-sky-200 bg-sky-50 text-sky-700'
+                    }`}
+                  >
+                    {b.option === 'B' && b.print_mode === 'teacher' ? 'ให้ครูพิมพ์ให้' : 'มาพิมพ์เอง'}
+                  </span>
+                </div>
                 <p className="num-tabular mt-0.5 text-xs text-slate-600">
                   {b.student_name} • {b.student_class} • {formatThaiDateTime(b.start_time)} –{' '}
                   {formatThaiDateTime(b.end_time)}

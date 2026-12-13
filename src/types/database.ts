@@ -1,6 +1,7 @@
 export type UserRole = 'owner' | 'admin' | 'student';
 export type PrinterStatus = 'available' | 'printing' | 'maintenance';
 export type BookingOption = 'A' | 'B';
+export type PrintMode = 'self' | 'teacher';
 export type BookingStatus = 'pending' | 'approved' | 'rejected' | 'completed';
 
 export interface UserRoleRecord {
@@ -40,7 +41,10 @@ export interface Booking {
   project_title: string;
   term_id: string | null;
   requested_date: string | null;
+  requested_start_time: string | null;
+  requested_end_time: string | null;
   option: BookingOption;
+  print_mode: PrintMode;
   estimated_minutes: number | null;
   notes: string | null;
   file_path: string | null;
@@ -67,6 +71,9 @@ export interface PublicQueueItem {
   booking_id: string;
   term_id: string | null;
   requested_date: string | null;
+  requested_start_time: string | null;
+  requested_end_time: string | null;
+  print_mode: PrintMode;
   student_name: string;
   student_class: string;
   project_title: string;

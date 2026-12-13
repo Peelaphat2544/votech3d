@@ -1,5 +1,10 @@
 import type { PublicQueueItem } from '../../types/database';
-import { formatThaiDateTime, hasElapsedBusinessDays } from '../../lib/schedule';
+import {
+  formatThaiDate,
+  formatThaiDateTime,
+  formatTimeRangeThai,
+  hasElapsedBusinessDays,
+} from '../../lib/schedule';
 import { ClockIcon, PrinterIcon, SlicerLayersIcon } from '../icons/SvgIcons';
 
 const STATUS_THAI: Record<PublicQueueItem['status'], { text: string; cls: string }> = {
@@ -43,7 +48,18 @@ export function ActiveQueueTable({ queue, loading }: { queue: PublicQueueItem[];
               return (
                 <div key={item.booking_id} className="space-y-2.5 p-4 transition active:bg-blue-50/35">
                   <div className="flex items-start justify-between gap-2.5">
-                    <h3 className="min-w-0 text-sm font-bold text-slate-900">{item.project_title}</h3>
+                    <div className="min-w-0 space-y-1">
+                      <h3 className="text-sm font-bold text-slate-900">{item.project_title}</h3>
+                      <span
+                        className={`inline-block rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                          item.print_mode === 'teacher'
+                            ? 'border-amber-200 bg-amber-50 text-amber-800'
+                            : 'border-sky-200 bg-sky-50 text-sky-700'
+                        }`}
+                      >
+                        {item.print_mode === 'teacher' ? 'ให้ครูพิมพ์ให้' : 'มาพิมพ์เอง'}
+                      </span>
+                    </div>
                     <span
                       className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${st.cls}`}
                     >
@@ -67,9 +83,16 @@ export function ActiveQueueTable({ queue, loading }: { queue: PublicQueueItem[];
                     <span>
                       {item.start_time
                         ? `${formatThaiDateTime(item.start_time)} – ${formatThaiDateTime(item.end_time)}`
-                        : item.estimated_minutes
-                          ? `~${item.estimated_minutes} นาที`
-                          : 'รอประเมิน'}
+                        : item.requested_date || item.requested_start_time
+                          ? [
+                              item.requested_date ? formatThaiDate(item.requested_date) : '',
+                              formatTimeRangeThai(item.requested_start_time, item.requested_end_time),
+                            ]
+                              .filter(Boolean)
+                              .join(' • ')
+                          : item.estimated_minutes
+                            ? `~${item.estimated_minutes} นาที`
+                            : 'รอประเมิน'}
                     </span>
                   </div>
                 </div>
@@ -94,7 +117,18 @@ export function ActiveQueueTable({ queue, loading }: { queue: PublicQueueItem[];
                   const st = STATUS_THAI[item.status];
                   return (
                     <tr key={item.booking_id} className="transition hover:bg-blue-50/40">
-                      <td className="px-5 py-3.5 font-semibold text-slate-900">{item.project_title}</td>
+                      <td className="px-5 py-3.5">
+                        <div className="font-semibold text-slate-900">{item.project_title}</div>
+                        <span
+                          className={`mt-1 inline-block rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                            item.print_mode === 'teacher'
+                              ? 'border-amber-200 bg-amber-50 text-amber-800'
+                              : 'border-sky-200 bg-sky-50 text-sky-700'
+                          }`}
+                        >
+                          {item.print_mode === 'teacher' ? 'ให้ครูพิมพ์ให้' : 'มาพิมพ์เอง'}
+                        </span>
+                      </td>
                       <td className="px-5 py-3.5 text-slate-700">
                         {item.student_name}{' '}
                         <span className="text-xs text-slate-500">• {item.student_class}</span>
@@ -107,9 +141,16 @@ export function ActiveQueueTable({ queue, loading }: { queue: PublicQueueItem[];
                           <ClockIcon className="h-3.5 w-3.5 shrink-0 text-slate-400" />
                           {item.start_time
                             ? `${formatThaiDateTime(item.start_time)} – ${formatThaiDateTime(item.end_time)}`
-                            : item.estimated_minutes
-                              ? `~${item.estimated_minutes} นาที`
-                              : 'รอประเมิน'}
+                            : item.requested_date || item.requested_start_time
+                              ? [
+                                  item.requested_date ? formatThaiDate(item.requested_date) : '',
+                                  formatTimeRangeThai(item.requested_start_time, item.requested_end_time),
+                                ]
+                                  .filter(Boolean)
+                                  .join(' • ')
+                              : item.estimated_minutes
+                                ? `~${item.estimated_minutes} นาที`
+                                : 'รอประเมิน'}
                         </span>
                       </td>
                       <td className="px-5 py-3.5">

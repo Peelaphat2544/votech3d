@@ -1,18 +1,22 @@
-import type { BookingOption } from '../types/database';
+import type { BookingOption, PrintMode } from '../types/database';
 
 export const BOOKING_DRAFT_STORAGE_KEY = 'votech3d:booking-draft:v1';
 
 export interface BookingFormDraft {
   option: BookingOption;
+  printMode?: PrintMode;
   studentName: string;
   studentClass: string;
   projectTitle: string;
   requestedDate: string;
+  requestedStartTime?: string;
+  requestedEndTime?: string;
   estimatedMinutes: string;
   notes: string;
 }
 
 const DATE_YMD_RE = /^\d{4}-\d{2}-\d{2}$/;
+const TIME_HM_RE = /^\d{2}:\d{2}$/;
 
 function getSafeSessionStorage(): Storage | null {
   try {
@@ -43,6 +47,9 @@ export function loadBookingDraft(minDate?: string): Partial<BookingFormDraft> | 
     if (parsed.option === 'A' || parsed.option === 'B') {
       draft.option = parsed.option;
     }
+    if (parsed.printMode === 'self' || parsed.printMode === 'teacher') {
+      draft.printMode = parsed.printMode;
+    }
     if (typeof parsed.studentName === 'string') {
       draft.studentName = parsed.studentName;
     }
@@ -56,6 +63,12 @@ export function loadBookingDraft(minDate?: string): Partial<BookingFormDraft> | 
       if (!minDate || parsed.requestedDate >= minDate) {
         draft.requestedDate = parsed.requestedDate;
       }
+    }
+    if (typeof parsed.requestedStartTime === 'string' && TIME_HM_RE.test(parsed.requestedStartTime)) {
+      draft.requestedStartTime = parsed.requestedStartTime;
+    }
+    if (typeof parsed.requestedEndTime === 'string' && TIME_HM_RE.test(parsed.requestedEndTime)) {
+      draft.requestedEndTime = parsed.requestedEndTime;
     }
     if (typeof parsed.estimatedMinutes === 'string') {
       draft.estimatedMinutes = parsed.estimatedMinutes;

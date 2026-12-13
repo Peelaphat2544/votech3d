@@ -98,7 +98,9 @@ Deno.serve(async (req: Request) => {
 
   const { data: booking, error: fetchErr } = await supabase
     .from('bookings')
-    .select('id, student_email, student_name, project_title, printer_id, start_time, end_time, pickup_code, status')
+    .select(
+      'id, student_email, student_name, project_title, option, print_mode, printer_id, start_time, end_time, pickup_code, status'
+    )
     .eq('id', bookingId)
     .maybeSingle();
 
@@ -112,17 +114,24 @@ Deno.serve(async (req: Request) => {
 
   const subject = `Votech 3D รหัสยืนยันรับชิ้นงาน: ${booking.pickup_code}`;
   const scheduleText = `${formatThaiDateTime(booking.start_time)} – ${formatThaiDateTime(booking.end_time)}`;
+  const isTeacherPrint = booking.option === 'B' && booking.print_mode === 'teacher';
+  const printModeLabel = isTeacherPrint
+    ? 'ให้ครูพิมพ์ให้ • ไม่การันตีตามวันเวลาที่กำหนด'
+    : 'มาพิมพ์ด้วยตนเองตามวันเวลาที่จอง';
 
   const textBody = [
     `สวัสดี ${booking.student_name}`,
     '',
     'คำขอจองคิวพิมพ์ 3 มิติของคุณได้รับการอนุมัติแล้ว',
     `ชิ้นงาน: ${booking.project_title}`,
+    `การดำเนินการพิมพ์: ${printModeLabel}`,
     `เครื่องพิมพ์: เครื่องที่ ${booking.printer_id ?? '-'}`,
     `ช่วงเวลาพิมพ์: ${scheduleText}`,
     '',
     `รหัสยืนยันรับชิ้นงาน: ${booking.pickup_code}`,
-    'กรุณาแสดงรหัสนี้ให้ครูผู้ดูแลเมื่อมารับชิ้นงาน',
+    isTeacherPrint
+      ? 'กรณีให้ครูพิมพ์ให้ จะไม่การันตีว่าจะได้รับชิ้นงานตรงตามวันเวลาที่กำหนด กรุณาแสดงรหัสนี้ต่อครูผู้ดูแลเมื่อมารับชิ้นงาน'
+      : 'กรุณามาใช้เครื่องพิมพ์ด้วยตนเองตามวันเวลาที่กำหนด และแสดงรหัสนี้ต่อครูผู้ดูแลเมื่อรับชิ้นงานเพื่อปิดงาน',
     '',
     'Votech 3D',
   ].join('\n');
@@ -138,10 +147,15 @@ Deno.serve(async (req: Request) => {
         </div>
         <table style="width: 100%; font-size: 13px; color: #334155; border-collapse: collapse;">
           <tr><td style="padding: 4px 0; color: #64748b;">ชิ้นงาน</td><td style="padding: 4px 0; font-weight: 600;">${escapeHtml(booking.project_title)}</td></tr>
+          <tr><td style="padding: 4px 0; color: #64748b;">การดำเนินการพิมพ์</td><td style="padding: 4px 0; font-weight: 600;">${escapeHtml(printModeLabel)}</td></tr>
           <tr><td style="padding: 4px 0; color: #64748b;">เครื่องพิมพ์</td><td style="padding: 4px 0; font-weight: 600;">เครื่องที่ ${booking.printer_id ?? '-'}</td></tr>
           <tr><td style="padding: 4px 0; color: #64748b;">เวลาพิมพ์</td><td style="padding: 4px 0; font-weight: 600;">${escapeHtml(scheduleText)}</td></tr>
         </table>
-        <p style="margin: 16px 0 0; font-size: 12px; color: #64748b;">กรุณาแสดงรหัสนี้ให้ครูผู้ดูแลเพื่อยืนยันเมื่อมารับชิ้นงาน</p>
+        <p style="margin: 16px 0 0; font-size: 12px; color: #64748b;">${
+          isTeacherPrint
+            ? 'กรณีให้ครูพิมพ์ให้ จะไม่การันตีว่าจะได้รับชิ้นงานตรงตามวันเวลาที่กำหนด กรุณาแสดงรหัสนี้ต่อครูผู้ดูแลเมื่อมารับชิ้นงาน'
+            : 'กรุณามาใช้เครื่องพิมพ์ด้วยตนเองตามวันเวลาที่กำหนด และแสดงรหัสนี้ต่อครูผู้ดูแลเมื่อรับชิ้นงานเพื่อปิดงาน'
+        }</p>
       </div>
     </div>
   `.trim();

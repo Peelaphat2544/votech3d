@@ -702,3 +702,66 @@ export function SpinnerIcon({ className, ...props }: SVGProps<SVGSVGElement>) {
     </svg>
   );
 }
+
+/**
+ * BookGuideIcon — Kubai 24x24 Line-Duotone Open Handbook Guide
+ */
+export function BookGuideIcon({ className, ...props }: SVGProps<SVGSVGElement>) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.75}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={mergeClass('kubai-icon', className)}
+      {...props}
+    >
+      <path
+        d="M4 6.5A2.5 2.5 0 0 1 6.5 4H12v15.5H6.5A2.5 2.5 0 0 0 4 22V6.5Z"
+        fill="currentColor"
+        fillOpacity="0.12"
+      />
+      <path
+        d="M20 6.5A2.5 2.5 0 0 0 17.5 4H12v15.5h5.5A2.5 2.5 0 0 1 20 22V6.5Z"
+        fill="currentColor"
+        fillOpacity="0.08"
+        className="kubai-part kubai-lift"
+      />
+      <path d="M12 4v15.5" />
+    </svg>
+  );
+}
+
+/**
+ * SparkleChatIcon — Kubai 24x24 Line-Duotone Interactive Guide Bubble
+ */
+export function SparkleChatIcon({ className, ...props }: SVGProps<SVGSVGElement>) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.75}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={mergeClass('kubai-icon', className)}
+      {...props}
+    >
+      <path
+        d="M5 6.5a2.5 2.5 0 0 1 2.5-2.5h9A2.5 2.5 0 0 1 19 6.5v7a2.5 2.5 0 0 1-2.5 2.5H10l-4 3.5V16H7.5A2.5 2.5 0 0 1 5 13.5v-7Z"
+        fill="currentColor"
+        fillOpacity="0.12"
+      />
+      <path
+        d="M12 7.4l.75 1.85L14.6 10l-1.85.75L12 12.6l-.75-1.85L9.4 10l1.85-.75L12 7.4Z"
+        fill="currentColor"
+        stroke="none"
+        className="kubai-part kubai-pop"
+      />
+    </svg>
+  );
+}

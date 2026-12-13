@@ -3,11 +3,14 @@ import {
   addBusinessDaysBangkok,
   bangkokLocalToIso,
   calculateEndTimeIso,
+  computeSuggestedEndTime,
   getDefaultWeekdayStartLocal,
   getNextWeekdayDateString,
   hasElapsedBusinessDays,
+  isTimeWithinOperatingHours,
   isWeekend,
   suggestPrinterId,
+  validateBookingTimeRange,
 } from './schedule';
 
 describe('isWeekend (Asia/Bangkok timezone)', () => {
@@ -121,5 +124,39 @@ describe('5-business-day expiration (Asia/Bangkok Mon–Fri)', () => {
     expect(hasElapsedBusinessDays(null, 5)).toBe(false);
     expect(hasElapsedBusinessDays(undefined, 5)).toBe(false);
     expect(hasElapsedBusinessDays('invalid-date', 5)).toBe(false);
+  });
+});
+
+describe('09:00–18:00 operating hours & time slot validation', () => {
+  it('accepts valid time ranges within 09:00 – 18:00', () => {
+    expect(validateBookingTimeRange('09:00', '10:30')).toBeNull();
+    expect(validateBookingTimeRange('09:00', '18:00')).toBeNull();
+    expect(validateBookingTimeRange('13:15', '17:45')).toBeNull();
+  });
+
+  it('rejects time ranges outside 09:00 – 18:00 or with end <= start', () => {
+    expect(validateBookingTimeRange('08:59', '10:00')).toBe(
+      'สามารถจองเวลาได้เฉพาะช่วง 09:00 – 18:00 น.'
+    );
+    expect(validateBookingTimeRange('17:00', '18:01')).toBe(
+      'สามารถจองเวลาได้เฉพาะช่วง 09:00 – 18:00 น.'
+    );
+    expect(validateBookingTimeRange('18:00', '18:30')).toBe(
+      'สามารถจองเวลาได้เฉพาะช่วง 09:00 – 18:00 น.'
+    );
+    expect(validateBookingTimeRange('14:00', '14:00')).toBe('เวลาสิ้นสุดต้องมากกว่าเวลาเริ่มต้น');
+    expect(validateBookingTimeRange('15:00', '13:00')).toBe('เวลาสิ้นสุดต้องมากกว่าเวลาเริ่มต้น');
+  });
+
+  it('computes suggested end times and clamps cleanly at 18:00', () => {
+    expect(computeSuggestedEndTime('09:00', 95)).toBe('10:35');
+    expect(computeSuggestedEndTime('16:30', 180)).toBe('18:00');
+  });
+
+  it('validates Asia/Bangkok operating hours for scheduled start times', () => {
+    expect(isTimeWithinOperatingHours('2026-05-04T09:00')).toBe(true);
+    expect(isTimeWithinOperatingHours('2026-05-04T18:00')).toBe(true);
+    expect(isTimeWithinOperatingHours('2026-05-04T08:59')).toBe(false);
+    expect(isTimeWithinOperatingHours('2026-05-04T18:01')).toBe(false);
   });
 });

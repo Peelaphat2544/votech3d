@@ -676,6 +676,39 @@
   transition: width 200ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+/* Interactive Mascot Motion */
+@keyframes mascotFloat {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-5px);
+  }
+}
+
+@keyframes mascotWaveBounce {
+  0% {
+    transform: scale(1) rotate(0deg);
+  }
+  28% {
+    transform: scale(1.07) rotate(-5deg) translateY(-4px);
+  }
+  58% {
+    transform: scale(1.05) rotate(4deg) translateY(-2px);
+  }
+  100% {
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+.anim-mascot-float {
+  animation: mascotFloat 4.2s ease-in-out infinite;
+}
+
+.anim-mascot-wave {
+  animation: mascotWaveBounce 560ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
 /* Kubai-style 2-Keyframe Behavioral Hover Micro-Interactions (rest -> hover) */
 .kubai-icon .kubai-part {
   transform-box: fill-box;
@@ -752,7 +785,9 @@
   .anim-extrude-glow,
   .anim-layer-rise,
   .anim-layer-rise-delay,
-  .anim-filament-sheen {
+  .anim-filament-sheen,
+  .anim-mascot-float,
+  .anim-mascot-wave {
     animation: none !important;
   }
 

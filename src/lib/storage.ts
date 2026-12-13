@@ -141,16 +141,13 @@ export function validateBookingFiles(
   slicerImage: File | null,
   estimatedMinutes: number | null
 ): string | null {
-  if (!modelFile) {
-    return 'กรุณาอัปโหลดไฟล์โมเดล 3 มิติ';
-  }
-
-  const modelError = validateSingleBookingFile('model', option, modelFile);
-  if (modelError) {
-    return modelError;
-  }
-
   if (option === 'A') {
+    if (modelFile) {
+      const modelError = validateSingleBookingFile('model', option, modelFile);
+      if (modelError) {
+        return modelError;
+      }
+    }
     if (!slicerImage) {
       return 'แบบ A ต้องอัปโหลดภาพหน้าจอโปรแกรม Slicer ด้วย';
     }
@@ -161,9 +158,14 @@ export function validateBookingFiles(
     if (!estimatedMinutes || estimatedMinutes <= 0) {
       return 'แบบ A ต้องระบุเวลาพิมพ์เป็นนาที';
     }
+    return null;
   }
 
-  return null;
+  if (!modelFile) {
+    return 'กรุณาอัปโหลดไฟล์โมเดล 3 มิติ';
+  }
+
+  return validateSingleBookingFile('model', option, modelFile);
 }
 
 function parseUploadJsonResponse(rawText: string): {

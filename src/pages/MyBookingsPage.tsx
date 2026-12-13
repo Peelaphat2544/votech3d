@@ -2,7 +2,7 @@ import { useState, type CSSProperties } from 'react';
 import { useAuth } from '../hooks/useAuth';
 import { useMyBookings } from '../hooks/useQueue';
 import { deleteBookingDriveFiles, getSignedModelUrl } from '../lib/storage';
-import { formatThaiDate, formatThaiDateTime } from '../lib/schedule';
+import { formatThaiDate, formatThaiDateTime, formatTimeRangeThai } from '../lib/schedule';
 import { supabase } from '../lib/supabase';
 import type { Booking } from '../types/database';
 import {
@@ -10,6 +10,7 @@ import {
   ClockIcon,
   CopyIcon,
   DownloadIcon,
+  ImagePreviewIcon,
   SlicerLayersIcon,
   TrashIcon,
 } from '../components/icons/SvgIcons';
@@ -80,6 +81,16 @@ export function MyBookingsPage() {
     }
     if (!booking.file_path) return;
     const url = await getSignedModelUrl(booking.file_path);
+    window.open(url, '_blank', 'noopener,noreferrer');
+  }
+
+  async function handleOpenSlicer(booking: Booking) {
+    if (booking.slicer_drive_url) {
+      window.open(booking.slicer_drive_url, '_blank', 'noopener,noreferrer');
+      return;
+    }
+    if (!booking.slicer_image_path) return;
+    const url = await getSignedModelUrl(booking.slicer_image_path);
     window.open(url, '_blank', 'noopener,noreferrer');
   }
 
@@ -248,13 +259,30 @@ export function MyBookingsPage() {
                   <span className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${st.cls}`}>
                     {st.label}
                   </span>
+                  <span
+                    className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                      b.option === 'B' && b.print_mode === 'teacher'
+                        ? 'border-amber-200 bg-amber-50 text-amber-800'
+                        : 'border-sky-200 bg-sky-50 text-sky-700'
+                    }`}
+                  >
+                    {b.option === 'B' && b.print_mode === 'teacher' ? 'ให้ครูพิมพ์ให้' : 'มาพิมพ์เอง'}
+                  </span>
                   <h2 className="text-base font-bold text-slate-900">{b.project_title}</h2>
                 </div>
                 <p className="num-tabular text-xs text-slate-500">
                   แบบ {b.option} • ส่งเมื่อ {formatThaiDateTime(b.created_at)}
-                  {b.requested_date ? ` • วันที่ต้องการพิมพ์ ${formatThaiDate(b.requested_date)}` : ''}
+                  {b.requested_date ? ` • วันที่ ${formatThaiDate(b.requested_date)}` : ''}
+                  {b.requested_start_time
+                    ? ` • ${formatTimeRangeThai(b.requested_start_time, b.requested_end_time)}`
+                    : ''}
                   {b.printer_id ? ` • เครื่องที่ ${b.printer_id}` : ''}
                 </p>
+                {b.option === 'B' && b.print_mode === 'teacher' && b.status !== 'completed' && b.status !== 'rejected' && (
+                  <p className="text-[11px] font-medium text-amber-700">
+                    กรณีให้ครูพิมพ์ให้ จะไม่การันตีว่าจะได้รับชิ้นงานตรงตามวันเวลาที่กำหนด
+                  </p>
+                )}
                 {b.start_time && (
                   <p className="num-tabular inline-flex items-center gap-1.5 text-xs font-medium text-blue-700">
                     <ClockIcon className="h-3.5 w-3.5 shrink-0" />
@@ -302,6 +330,16 @@ export function MyBookingsPage() {
                   >
                     <DownloadIcon className="h-4 w-4 text-blue-600" />
                     <span>ไฟล์โมเดล</span>
+                  </button>
+                )}
+                {(b.slicer_drive_url || b.slicer_image_path) && (
+                  <button
+                    type="button"
+                    onClick={() => handleOpenSlicer(b)}
+                    className="lab-btn-secondary group inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold sm:flex-none"
+                  >
+                    <ImagePreviewIcon className="h-4 w-4 text-blue-600" />
+                    <span>ภาพ Slicer</span>
                   </button>
                 )}
                 {b.status === 'pending' && (

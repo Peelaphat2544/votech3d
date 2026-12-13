@@ -53,6 +53,7 @@ describe('bookingDraft sessionStorage helpers', () => {
 
     saveBookingDraft({
       option: 'B',
+      printMode: 'teacher',
       studentName: 'นายสมชาย ใจดี',
       studentClass: 'ม.5/1',
       projectTitle: 'เคสเซ็นเซอร์',
@@ -63,6 +64,7 @@ describe('bookingDraft sessionStorage helpers', () => {
 
     expect(loadBookingDraft('2026-12-14')).toEqual({
       option: 'B',
+      printMode: 'teacher',
       studentName: 'นายสมชาย ใจดี',
       studentClass: 'ม.5/1',
       projectTitle: 'เคสเซ็นเซอร์',

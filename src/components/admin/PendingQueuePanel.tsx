@@ -1,6 +1,6 @@
 import { useState, type CSSProperties } from 'react';
 import { getSignedModelUrl } from '../../lib/storage';
-import { formatThaiDate, formatThaiDateTime } from '../../lib/schedule';
+import { formatThaiDate, formatThaiDateTime, formatTimeRangeThai } from '../../lib/schedule';
 import type { Booking, Printer } from '../../types/database';
 import { CheckCircleIcon, DownloadIcon, ImagePreviewIcon, XCircleIcon } from '../icons/SvgIcons';
 import { ApproveModal } from './ApproveModal';
@@ -66,6 +66,15 @@ export function PendingQueuePanel({ bookings, printers, onApprove, onReject }: P
                 <span className="rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-[11px] font-semibold text-blue-700">
                   แบบ {b.option}
                 </span>
+                <span
+                  className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                    b.option === 'B' && b.print_mode === 'teacher'
+                      ? 'border-amber-200 bg-amber-50 text-amber-800'
+                      : 'border-sky-200 bg-sky-50 text-sky-700'
+                  }`}
+                >
+                  {b.option === 'B' && b.print_mode === 'teacher' ? 'ให้ครูพิมพ์ให้' : 'มาพิมพ์เอง'}
+                </span>
                 <h3 className="text-base font-bold text-slate-900">{b.project_title}</h3>
               </div>
               <p className="text-xs font-medium text-slate-600">
@@ -74,7 +83,10 @@ export function PendingQueuePanel({ bookings, printers, onApprove, onReject }: P
               <p className="num-tabular text-xs text-slate-500">
                 ส่งเมื่อ {formatThaiDateTime(b.created_at)} • เวลาพิมพ์{' '}
                 {b.estimated_minutes ? `${b.estimated_minutes} นาที` : 'รอประเมิน'}
-                {b.requested_date ? ` • วันที่ต้องการพิมพ์ ${formatThaiDate(b.requested_date)}` : ''}
+                {b.requested_date ? ` • วันที่ ${formatThaiDate(b.requested_date)}` : ''}
+                {b.requested_start_time
+                  ? ` • ${formatTimeRangeThai(b.requested_start_time, b.requested_end_time)}`
+                  : ''}
               </p>
               {b.notes && (
                 <p className="rounded-lg bg-slate-50 px-2.5 py-1.5 text-xs text-slate-700">

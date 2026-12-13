@@ -3,8 +3,14 @@ import type { AcademicTerm } from '../types/database';
 const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const LOCAL_DATETIME_NO_SEC_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/;
 const LOCAL_DATETIME_WITH_SEC_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?$/;
+const TIME_HM_RE = /^(\d{2}):(\d{2})(?::\d{2})?$/;
 const DAY_MS = 86_400_000;
 const BANGKOK_OFFSET_MS = 7 * 60 * 60 * 1000;
+
+export const BOOKING_OPEN_TIME = '09:00';
+export const BOOKING_CLOSE_TIME = '18:00';
+export const BOOKING_OPEN_MINUTES = 9 * 60; // 09:00
+export const BOOKING_CLOSE_MINUTES = 18 * 60; // 18:00
 
 function toBangkokDate(input: Date | string): Date | null {
   if (input instanceof Date) {
@@ -137,10 +143,121 @@ export function getNextWeekdayDateString(from = new Date()): string {
 }
 
 export function getDefaultWeekdayStartLocal(from = new Date()): string {
+  const datePart = getNextWeekdayDateString(from);
   if (isWeekend(from)) {
-    return `${getNextWeekdayDateString(from)}T09:00`;
+    return `${datePart}T${BOOKING_OPEN_TIME}`;
   }
-  return getBangkokDateTimeLocal(from);
+  const nowLocal = getBangkokDateTimeLocal(from);
+  const timePart = nowLocal.split('T')[1] ?? BOOKING_OPEN_TIME;
+  const mins = parseTimeToMinutes(timePart);
+  if (mins === null || mins < BOOKING_OPEN_MINUTES || mins > BOOKING_CLOSE_MINUTES) {
+    return `${datePart}T${BOOKING_OPEN_TIME}`;
+  }
+  return nowLocal;
+}
+
+export function parseTimeToMinutes(timeStr?: string | null): number | null {
+  if (!timeStr) return null;
+  const m = timeStr.trim().match(TIME_HM_RE);
+  if (!m) return null;
+  const hh = Number(m[1]);
+  const mm = Number(m[2]);
+  if (!Number.isInteger(hh) || !Number.isInteger(mm) || hh < 0 || hh > 23 || mm < 0 || mm > 59) {
+    return null;
+  }
+  return hh * 60 + mm;
+}
+
+export function formatTimeHHMM(timeStr?: string | null): string {
+  if (!timeStr) return '';
+  const m = timeStr.trim().match(TIME_HM_RE);
+  return m ? `${m[1]}:${m[2]}` : '';
+}
+
+export function formatTimeRangeThai(start?: string | null, end?: string | null): string {
+  const s = formatTimeHHMM(start);
+  const e = formatTimeHHMM(end);
+  if (s && e) return `${s} – ${e} น.`;
+  if (s) return `${s} น.`;
+  return '';
+}
+
+export function validateBookingTimeRange(startTime: string, endTime: string): string | null {
+  const startMins = parseTimeToMinutes(startTime);
+  const endMins = parseTimeToMinutes(endTime);
+
+  if (startMins === null || endMins === null) {
+    return 'กรุณาระบุเวลาเริ่มต้นและเวลาสิ้นสุดให้ครบถ้วน';
+  }
+
+  if (
+    startMins < BOOKING_OPEN_MINUTES ||
+    startMins >= BOOKING_CLOSE_MINUTES ||
+    endMins <= BOOKING_OPEN_MINUTES ||
+    endMins > BOOKING_CLOSE_MINUTES
+  ) {
+    return 'สามารถจองเวลาได้เฉพาะช่วง 09:00 – 18:00 น.';
+  }
+
+  if (endMins <= startMins) {
+    return 'เวลาสิ้นสุดต้องมากกว่าเวลาเริ่มต้น';
+  }
+
+  return null;
+}
+
+export function computeSuggestedEndTime(startTime: string, durationMinutes: number): string {
+  const startMins = parseTimeToMinutes(startTime);
+  if (startMins === null || !Number.isFinite(durationMinutes) || durationMinutes <= 0) {
+    return '10:30';
+  }
+  const rawEnd = Math.min(BOOKING_CLOSE_MINUTES, Math.max(startMins + 15, startMins + Math.round(durationMinutes)));
+  const hh = String(Math.floor(rawEnd / 60)).padStart(2, '0');
+  const mm = String(rawEnd % 60).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
+export function isTimeWithinOperatingHours(dateOrLocal: Date | string): boolean {
+  const parsed = toBangkokDate(dateOrLocal);
+  if (!parsed) return false;
+  const hhmm = getBangkokDateTimeLocal(parsed).split('T')[1] ?? '';
+  const mins = parseTimeToMinutes(hhmm);
+  return mins !== null && mins >= BOOKING_OPEN_MINUTES && mins <= BOOKING_CLOSE_MINUTES;
+}
+
+export function getBangkokDateFromIso(iso?: string | null): string | null {
+  if (!iso) return null;
+  const parsed = toBangkokDate(iso);
+  if (!parsed) return null;
+  return getBangkokDateString(parsed);
+}
+
+export function getBangkokTimeHHMM(iso?: string | null): string {
+  if (!iso) return '';
+  const parsed = toBangkokDate(iso);
+  if (!parsed) return '';
+  return getBangkokDateTimeLocal(parsed).split('T')[1] ?? '';
+}
+
+export function formatThaiFullDate(dateStr: string): string {
+  const parsed = toBangkokDate(dateStr);
+  if (!parsed) return dateStr;
+  return new Intl.DateTimeFormat('th-TH', {
+    timeZone: 'Asia/Bangkok',
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  }).format(parsed);
+}
+
+export function formatThaiMonthYear(year: number, monthIndex: number): string {
+  const date = new Date(Date.UTC(year, monthIndex, 15, 5, 0, 0));
+  return new Intl.DateTimeFormat('th-TH', {
+    timeZone: 'Asia/Bangkok',
+    month: 'long',
+    year: 'numeric',
+  }).format(date);
 }
 
 export function bangkokLocalToIso(localDateTime: string): string {

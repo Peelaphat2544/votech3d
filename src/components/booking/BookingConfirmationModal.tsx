@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import type { PrintMode } from '../../types/database';
 import { CheckCircleIcon, CopyIcon, MailCheckIcon, TicketCodeIcon } from '../icons/SvgIcons';
 
 export interface BookingConfirmationData {
@@ -7,6 +8,7 @@ export interface BookingConfirmationData {
   studentClass: string;
   studentEmail: string;
   option: 'A' | 'B';
+  printMode: PrintMode;
   emailSent: boolean;
 }
 
@@ -59,8 +61,21 @@ export function BookingConfirmationModal({
             ส่งคำขอจองคิวสำเร็จ
           </h3>
           <p className="mt-1 text-xs font-medium text-slate-500">
-            {data.projectTitle} • {data.studentClass} • แบบ {data.option}
+            {data.projectTitle} • {data.studentClass} • แบบ {data.option} •{' '}
+            {data.option === 'B' && data.printMode === 'teacher' ? 'ให้ครูพิมพ์ให้' : 'มาพิมพ์ด้วยตนเอง'}
           </p>
+        </div>
+
+        <div
+          className={`rounded-2xl border px-3.5 py-2.5 text-center text-xs leading-relaxed font-medium ${
+            data.option === 'B' && data.printMode === 'teacher'
+              ? 'border-amber-200/90 bg-amber-50/90 text-amber-900'
+              : 'border-sky-200/90 bg-sky-50/85 text-sky-900'
+          }`}
+        >
+          {data.option === 'B' && data.printMode === 'teacher'
+            ? 'คุณเลือกให้ครูพิมพ์ให้ ซึ่งจะไม่การันตีว่าจะได้รับชิ้นงานตรงตามวันเวลาที่กำหนด'
+            : 'กรุณามาใช้งานเครื่องพิมพ์ด้วยตนเองตามวันและเวลาที่ได้รับการอนุมัติ'}
         </div>
 
         <div className="rounded-2xl border border-blue-200/90 bg-gradient-to-b from-blue-50/90 to-white p-5 text-center shadow-xs">

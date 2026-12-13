@@ -1,9 +1,14 @@
 import { useState, type FormEvent } from 'react';
 import {
   bangkokLocalToIso,
+  BOOKING_OPEN_TIME,
   calculateEndTimeIso,
+  formatThaiDate,
   formatThaiDateTime,
+  formatTimeHHMM,
+  formatTimeRangeThai,
   getDefaultWeekdayStartLocal,
+  isTimeWithinOperatingHours,
   isWeekend,
   suggestPrinterId,
 } from '../../lib/schedule';
@@ -30,7 +35,8 @@ export function ApproveModal({ booking, printers, onClose, onConfirm }: ApproveM
   const [printerId, setPrinterId] = useState<1 | 2 | 3 | 4>(suggestPrinterId(defaultMins));
   const [startLocal, setStartLocal] = useState(() => {
     if (booking.requested_date && !isWeekend(booking.requested_date)) {
-      return `${booking.requested_date}T09:00`;
+      const startTime = formatTimeHHMM(booking.requested_start_time) || BOOKING_OPEN_TIME;
+      return `${booking.requested_date}T${startTime}`;
     }
     return getDefaultWeekdayStartLocal();
   });
@@ -39,9 +45,11 @@ export function ApproveModal({ booking, printers, onClose, onConfirm }: ApproveM
   const [error, setError] = useState<string | null>(null);
 
   const isStartWeekend = Boolean(startLocal) && isWeekend(startLocal);
+  const isStartOutsideHours =
+    Boolean(startLocal) && !isStartWeekend && !isTimeWithinOperatingHours(startLocal);
   const parsedMins = Math.max(1, Number(minutes) || 0);
   let previewEndIso: string | null = null;
-  if (startLocal && !isStartWeekend) {
+  if (startLocal && !isStartWeekend && !isStartOutsideHours) {
     try {
       previewEndIso = calculateEndTimeIso(bangkokLocalToIso(startLocal), parsedMins, bufferMinutes);
     } catch {
@@ -59,6 +67,11 @@ export function ApproveModal({ booking, printers, onClose, onConfirm }: ApproveM
 
     if (isWeekend(startLocal)) {
       setError('ไม่สามารถเลือกวันเสาร์และวันอาทิตย์ได้');
+      return;
+    }
+
+    if (!isTimeWithinOperatingHours(startLocal)) {
+      setError('เวลาเริ่มพิมพ์ต้องอยู่ระหว่าง 09:00 – 18:00 น.');
       return;
     }
 
@@ -87,8 +100,32 @@ export function ApproveModal({ booking, printers, onClose, onConfirm }: ApproveM
         <div>
           <h3 className="font-display-tight text-lg font-bold text-slate-900">อนุมัติคิว: {booking.project_title}</h3>
           <p className="mt-0.5 text-xs font-medium text-slate-500">
-            {booking.student_name} • {booking.student_class}
+            {booking.student_name} • {booking.student_class} • แบบ {booking.option}
           </p>
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+            <span
+              className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
+                booking.option === 'B' && booking.print_mode === 'teacher'
+                  ? 'border-amber-200 bg-amber-50 text-amber-800'
+                  : 'border-sky-200 bg-sky-50 text-sky-700'
+              }`}
+            >
+              {booking.option === 'B' && booking.print_mode === 'teacher'
+                ? 'ให้ครูพิมพ์ให้ • ไม่การันตีตามวันเวลาที่กำหนด'
+                : 'นักเรียนมาใช้เครื่องพิมพ์ด้วยตนเองตามนัด'}
+            </span>
+          </div>
+          {(booking.requested_date || booking.requested_start_time) && (
+            <p className="num-tabular mt-1 text-xs font-semibold text-blue-700">
+              ช่วงเวลาที่ผู้จองขอ:{' '}
+              {[
+                booking.requested_date ? formatThaiDate(booking.requested_date) : '',
+                formatTimeRangeThai(booking.requested_start_time, booking.requested_end_time),
+              ]
+                .filter(Boolean)
+                .join(' • ')}
+            </p>
+          )}
         </div>
 
         {error && (
@@ -138,15 +175,23 @@ export function ApproveModal({ booking, printers, onClose, onConfirm }: ApproveM
               required
               value={startLocal}
               onChange={(e) => setStartLocal(e.target.value)}
-              aria-invalid={isStartWeekend}
+              aria-invalid={isStartWeekend || isStartOutsideHours}
               className={`lab-input num-tabular px-3 py-2 text-base sm:text-sm ${
-                isStartWeekend ? 'border-rose-400 bg-rose-50/40 focus:border-rose-500' : ''
+                isStartWeekend || isStartOutsideHours
+                  ? 'border-rose-400 bg-rose-50/40 focus:border-rose-500'
+                  : ''
               }`}
             />
-            {isStartWeekend && (
+            {isStartWeekend ? (
               <p className="mt-1.5 text-xs font-semibold text-rose-600">
                 ไม่สามารถเลือกวันเสาร์และวันอาทิตย์ได้
               </p>
+            ) : isStartOutsideHours ? (
+              <p className="mt-1.5 text-xs font-semibold text-rose-600">
+                เวลาเริ่มพิมพ์ต้องอยู่ระหว่าง 09:00 – 18:00 น.
+              </p>
+            ) : (
+              <p className="mt-1.5 text-[11px] text-slate-500">เปิดให้เริ่มพิมพ์ 09:00 – 18:00 น.</p>
             )}
           </div>
 
@@ -189,7 +234,7 @@ export function ApproveModal({ booking, printers, onClose, onConfirm }: ApproveM
           </button>
           <button
             type="submit"
-            disabled={saving || isStartWeekend}
+            disabled={saving || isStartWeekend || isStartOutsideHours}
             className="lab-btn-primary inline-flex min-h-[44px] items-center justify-center rounded-xl px-5 py-2 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-50"
           >
             {saving ? 'กำลังบันทึก...' : 'ยืนยันอนุมัติ'}

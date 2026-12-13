@@ -24,6 +24,12 @@ function escapeHtml(text: string): string {
     .replace(/"/g, '&quot;');
 }
 
+function formatShortTime(t?: string | null): string {
+  if (!t) return '';
+  const m = t.trim().match(/^(\d{2}:\d{2})/);
+  return m ? m[1] : '';
+}
+
 function formatThaiDate(dateStr: string | null): string {
   if (!dateStr) return '—';
   const [y, m, d] = dateStr.split('-').map(Number);
@@ -94,7 +100,7 @@ Deno.serve(async (req: Request) => {
   const { data: booking, error: fetchErr } = await supabase
     .from('bookings')
     .select(
-      'id, user_id, student_email, student_name, student_class, project_title, option, requested_date, pickup_code'
+      'id, user_id, student_email, student_name, student_class, project_title, option, print_mode, requested_date, requested_start_time, requested_end_time, pickup_code'
     )
     .eq('id', bookingId)
     .maybeSingle();
@@ -121,7 +127,17 @@ Deno.serve(async (req: Request) => {
   }
 
   const optionLabel = booking.option === 'A' ? 'แบบ A มีภาพ Slicer' : 'แบบ B ส่งเฉพาะ .stl';
+  const isTeacherPrint = booking.option === 'B' && booking.print_mode === 'teacher';
+  const printModeLabel = isTeacherPrint
+    ? 'ให้ครูพิมพ์ให้ • ไม่การันตีตามวันเวลาที่กำหนด'
+    : 'มาพิมพ์ด้วยตนเองตามวันเวลาที่จอง';
   const requestedDateLabel = formatThaiDate(booking.requested_date);
+  const startHHMM = formatShortTime(booking.requested_start_time);
+  const endHHMM = formatShortTime(booking.requested_end_time);
+  const requestedSlotLabel =
+    startHHMM && endHHMM
+      ? `${requestedDateLabel} • ${startHHMM} – ${endHHMM} น.`
+      : requestedDateLabel;
   const subject = `Votech 3D ยืนยันคำขอจองคิว • รหัส ${booking.pickup_code}`;
 
   const textBody = [
@@ -131,10 +147,13 @@ Deno.serve(async (req: Request) => {
     `ชื่อชิ้นงาน: ${booking.project_title}`,
     `ชั้น / ห้อง: ${booking.student_class}`,
     `รูปแบบการจอง: ${optionLabel}`,
-    `วันที่ต้องการพิมพ์: ${requestedDateLabel}`,
+    `การดำเนินการพิมพ์: ${printModeLabel}`,
+    `วันและช่วงเวลาที่จอง: ${requestedSlotLabel}`,
     '',
     `รหัสยืนยันรับชิ้นงานของคุณ: ${booking.pickup_code}`,
-    'กรุณาเก็บรหัสนี้ไว้เพื่อแสดงต่อครูผู้ดูแลเมื่อมารับชิ้นงาน',
+    isTeacherPrint
+      ? 'หมายเหตุ: กรณีให้ครูพิมพ์ให้ จะไม่การันตีว่าจะได้รับชิ้นงานตรงตามวันเวลาที่กำหนด กรุณาเก็บรหัสนี้ไว้เพื่อแสดงต่อครูเมื่อมารับชิ้นงาน'
+      : 'กรุณามาใช้งานเครื่องพิมพ์ด้วยตนเองตามวันเวลาที่ได้รับการอนุมัติ และเก็บรหัสนี้ไว้แสดงต่อครูผู้ดูแลเมื่อปิดงานรับชิ้นงาน',
     '',
     'Votech 3D',
   ].join('\n');
@@ -152,9 +171,14 @@ Deno.serve(async (req: Request) => {
           <tr><td style="padding: 5px 0; color: #64748b;">ชื่อชิ้นงาน</td><td style="padding: 5px 0; font-weight: 600;">${escapeHtml(booking.project_title)}</td></tr>
           <tr><td style="padding: 5px 0; color: #64748b;">ชั้น / ห้อง</td><td style="padding: 5px 0; font-weight: 600;">${escapeHtml(booking.student_class)}</td></tr>
           <tr><td style="padding: 5px 0; color: #64748b;">รูปแบบการจอง</td><td style="padding: 5px 0; font-weight: 600;">${escapeHtml(optionLabel)}</td></tr>
-          <tr><td style="padding: 5px 0; color: #64748b;">วันที่ต้องการพิมพ์</td><td style="padding: 5px 0; font-weight: 600;">${escapeHtml(requestedDateLabel)}</td></tr>
+          <tr><td style="padding: 5px 0; color: #64748b;">การดำเนินการพิมพ์</td><td style="padding: 5px 0; font-weight: 600;">${escapeHtml(printModeLabel)}</td></tr>
+          <tr><td style="padding: 5px 0; color: #64748b;">วันและช่วงเวลาที่จอง</td><td style="padding: 5px 0; font-weight: 600;">${escapeHtml(requestedSlotLabel)}</td></tr>
         </table>
-        <p style="margin: 16px 0 0; font-size: 12px; color: #64748b;">กรุณาเก็บรหัสนี้ไว้แสดงต่อครูผู้ดูแลเมื่อมารับชิ้นงานหลังพิมพ์เสร็จ</p>
+        <p style="margin: 16px 0 0; font-size: 12px; color: #64748b;">${
+          isTeacherPrint
+            ? 'กรณีให้ครูพิมพ์ให้ จะไม่การันตีว่าจะได้รับชิ้นงานตรงตามวันเวลาที่กำหนด กรุณาเก็บรหัสนี้ไว้แสดงต่อครูผู้ดูแลเมื่อมารับชิ้นงาน'
+            : 'กรุณามาใช้งานเครื่องพิมพ์ด้วยตนเองตามวันเวลาที่ได้รับการอนุมัติ และเก็บรหัสนี้ไว้แสดงต่อครูผู้ดูแลเมื่อปิดงานรับชิ้นงาน'
+        }</p>
       </div>
     </div>
   `.trim();
