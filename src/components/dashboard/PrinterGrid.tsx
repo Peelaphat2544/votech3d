@@ -1,5 +1,6 @@
-import type { CSSProperties } from 'react';
+import { useEffect, useState, type CSSProperties } from 'react';
 import type { Printer, PublicQueueItem } from '../../types/database';
+import { formatThaiDateTime } from '../../lib/schedule';
 import { MaintenanceWrenchIcon, TierFastIcon, TierLongIcon, TierMidIcon } from '../icons/SvgIcons';
 import { Printer3DSvg } from '../icons/Printer3DSvg';
 
@@ -33,14 +34,38 @@ function getTierIcon(printerId: Printer['id']) {
 }
 
 export function PrinterGrid({ printers, queue }: PrinterGridProps) {
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
   return (
     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
       {printers.map((printer, index) => {
         const badge = STATUS_BADGE[printer.status];
         const TierIcon = getTierIcon(printer.id);
-        const activeJob = queue.find(
-          (q) => q.printer_id === printer.id && q.status === 'approved'
-        );
+        const approvedJobs = queue
+          .filter((q) => q.printer_id === printer.id && q.status === 'approved' && q.start_time)
+          .sort(
+            (a, b) =>
+              new Date(a.start_time as string).getTime() -
+              new Date(b.start_time as string).getTime()
+          );
+
+        const activeJob = approvedJobs.find((q) => {
+          const startMs = new Date(q.start_time as string).getTime();
+          const endMs = q.end_time ? new Date(q.end_time).getTime() : Number.POSITIVE_INFINITY;
+          return nowMs >= startMs && nowMs < endMs;
+        });
+
+        const nextJob = !activeJob
+          ? approvedJobs.find((q) => new Date(q.start_time as string).getTime() > nowMs)
+          : undefined;
+
         const isPrinting = printer.status === 'printing';
         const isMaintenance = printer.status === 'maintenance';
 
@@ -134,6 +159,16 @@ export function PrinterGrid({ printers, queue }: PrinterGridProps) {
                 <div className="truncate">
                   <span className="font-semibold text-blue-600">กำลังพิมพ์:</span>{' '}
                   {activeJob.project_title} • {activeJob.student_name}
+                </div>
+              ) : nextJob ? (
+                <div className="space-y-0.5">
+                  <div className="truncate">
+                    <span className="font-semibold text-amber-700">คิวถัดไป:</span>{' '}
+                    {nextJob.project_title} • {nextJob.student_name}
+                  </div>
+                  <p className="num-tabular truncate text-[11px] text-slate-500">
+                    เริ่ม {formatThaiDateTime(nextJob.start_time)}
+                  </p>
                 </div>
               ) : (
                 <span className="text-slate-400">ยังไม่มีคิวพิมพ์</span>
