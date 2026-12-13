@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { Navigate } from 'react-router-dom';
 import { useAuth } from '../../hooks/useAuth';
+import { isAdminRole } from '../../lib/auth';
 
 interface ProtectedRouteProps {
   children: ReactNode;
@@ -23,7 +24,7 @@ export function ProtectedRoute({ children, requireAdmin = false }: ProtectedRout
     return <Navigate to="/login" replace />;
   }
 
-  if (requireAdmin && role !== 'admin') {
+  if (requireAdmin && !isAdminRole(role)) {
     return <Navigate to="/" replace />;
   }
 

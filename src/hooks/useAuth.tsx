@@ -3,7 +3,9 @@ import type { AuthChangeEvent, Session, User } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
 import {
   extractGoogleProfile,
+  isAdminRole,
   isAllowedSchoolEmail,
+  isOwnerRole,
   resolveEffectiveRole,
   signOut,
   type UserProfile,
@@ -15,9 +17,12 @@ interface AuthContextValue {
   session: Session | null;
   user: User | null;
   role: UserRole;
+  isAdmin: boolean;
+  isOwner: boolean;
   profile: UserProfile;
   loading: boolean;
   domainError: string | null;
+  refreshRole: () => Promise<void>;
 }
 
 const EMPTY_PROFILE: UserProfile = { fullName: '', avatarUrl: null };
@@ -26,9 +31,12 @@ const AuthContext = createContext<AuthContextValue>({
   session: null,
   user: null,
   role: 'student',
+  isAdmin: false,
+  isOwner: false,
   profile: EMPTY_PROFILE,
   loading: true,
   domainError: null,
+  refreshRole: async () => {},
 });
 
 function mergeSessionSilently(prev: Session | null, next: Session): Session {
@@ -133,12 +141,31 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     inFlightUserIdRef.current = null;
     hasHydratedRef.current = true;
 
-    setRole(resolveEffectiveRole(dbRole, email));
+    setRole(resolveEffectiveRole(dbRole));
     setProfile({
       fullName: (data?.full_name as string | null)?.trim() || googleProfile.fullName,
       avatarUrl: (data?.avatar_url as string | null)?.trim() || googleProfile.avatarUrl,
     });
     setLoading(false);
+  }
+
+  async function refreshRole() {
+    const email = session?.user?.email?.trim().toLowerCase();
+    if (!email) return;
+    const { data } = await supabase
+      .from('users_role')
+      .select('role, full_name, avatar_url')
+      .eq('email', email)
+      .maybeSingle();
+
+    const dbRole = data?.role as UserRole | undefined;
+    setRole(resolveEffectiveRole(dbRole));
+    if (data) {
+      setProfile((prev) => ({
+        fullName: (data.full_name as string | null)?.trim() || prev.fullName,
+        avatarUrl: (data.avatar_url as string | null)?.trim() || prev.avatarUrl,
+      }));
+    }
   }
 
   useEffect(() => {
@@ -166,9 +193,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         session,
         user: session?.user ?? null,
         role,
+        isAdmin: isAdminRole(role),
+        isOwner: isOwnerRole(role),
         profile,
         loading,
         domainError,
+        refreshRole,
       }}
     >
       {children}

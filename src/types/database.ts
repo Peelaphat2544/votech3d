@@ -1,4 +1,4 @@
-export type UserRole = 'admin' | 'student';
+export type UserRole = 'owner' | 'admin' | 'student';
 export type PrinterStatus = 'available' | 'printing' | 'maintenance';
 export type BookingOption = 'A' | 'B';
 export type BookingStatus = 'pending' | 'approved' | 'rejected' | 'completed';

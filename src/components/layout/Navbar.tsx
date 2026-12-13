@@ -109,12 +109,14 @@ export function Navbar() {
                     </p>
                     <span
                       className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                        isAdmin
-                          ? 'bg-blue-100 text-blue-700'
-                          : 'bg-slate-200/80 text-slate-600'
+                        role === 'owner'
+                          ? 'bg-amber-100 text-amber-800'
+                          : isAdmin
+                            ? 'bg-blue-100 text-blue-700'
+                            : 'bg-slate-200/80 text-slate-600'
                       }`}
                     >
-                      {isAdmin ? 'ผู้ดูแลระบบ' : 'นักเรียน'}
+                      {role === 'owner' ? 'เจ้าของระบบ' : isAdmin ? 'ผู้ดูแลระบบ' : 'นักเรียน'}
                     </span>
                   </div>
                 </div>

@@ -111,7 +111,7 @@ Deno.serve(async (req: Request) => {
       .eq('email', callerEmail)
       .maybeSingle();
 
-    if (roleRow?.role !== 'admin') {
+    if (roleRow?.role !== 'owner' && roleRow?.role !== 'admin') {
       return jsonResponse({ error: 'ไม่มีสิทธิ์เข้าถึงรายการจองนี้' }, 403);
     }
   }

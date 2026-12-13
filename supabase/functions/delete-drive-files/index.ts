@@ -326,7 +326,7 @@ Deno.serve(async (req: Request) => {
   }
 
   const OWNER_DELETABLE_STATUSES = new Set(['pending', 'rejected', 'completed', 'picked_up']);
-  const isAdmin = roleRow?.role === 'admin';
+  const isAdmin = roleRow?.role === 'owner' || roleRow?.role === 'admin';
   const isOwnerDeletable =
     booking.user_id === userData.user.id && OWNER_DELETABLE_STATUSES.has(booking.status);
 

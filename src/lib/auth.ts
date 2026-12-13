@@ -4,6 +4,7 @@ import { clearBookingDraft } from './bookingDraft';
 import type { UserRole } from '../types/database';
 
 export const ALLOWED_DOMAIN = 'psuwit.ac.th';
+const SCHOOL_EMAIL_FORMAT_RE = /^[a-z0-9._%+-]+@psuwit\.ac\.th$/i;
 const STUDENT_NUMERIC_EMAIL_RE = /^[0-9]+@psuwit\.ac\.th$/i;
 
 export interface UserProfile {
@@ -17,32 +18,33 @@ export function isAllowedSchoolEmail(email?: string | null): boolean {
 }
 
 /**
- * Infer default role from @psuwit.ac.th email pattern:
- * - Numeric-only local part (e.g. 65123@psuwit.ac.th) -> 'student'
- * - Non-numeric / alphabetic local part (e.g. name@psuwit.ac.th) -> 'admin'
+ * Staff @psuwit.ac.th email check (valid format and NOT a numeric-only student ID).
+ * Used when the Owner adds a staff Admin or transfers Ownership.
  */
-export function inferRoleFromEmail(email?: string | null): UserRole {
-  if (!isAllowedSchoolEmail(email)) return 'student';
-  const normalized = email!.trim().toLowerCase();
-  if (STUDENT_NUMERIC_EMAIL_RE.test(normalized)) {
-    return 'student';
-  }
-  return 'admin';
+export function isStaffSchoolEmail(email?: string | null): boolean {
+  if (!email) return false;
+  const normalized = email.trim().toLowerCase();
+  return SCHOOL_EMAIL_FORMAT_RE.test(normalized) && !STUDENT_NUMERIC_EMAIL_RE.test(normalized);
+}
+
+export function isAdminRole(role?: UserRole | null): boolean {
+  return role === 'owner' || role === 'admin';
+}
+
+export function isOwnerRole(role?: UserRole | null): boolean {
+  return role === 'owner';
 }
 
 /**
- * Authoritative role resolution:
- * - If `users_role` has an explicit role ('admin' | 'student'), honor it.
- * - Otherwise fall back to the @psuwit.ac.th email pattern.
+ * Authoritative role resolution (strict database allowlist):
+ * - Honors explicit database role ('owner' | 'admin' | 'student').
+ * - Unlisted accounts ALWAYS default to 'student' (no automatic staff promotion).
  */
-export function resolveEffectiveRole(
-  dbRole: UserRole | null | undefined,
-  email?: string | null
-): UserRole {
-  if (dbRole === 'admin' || dbRole === 'student') {
+export function resolveEffectiveRole(dbRole?: UserRole | null): UserRole {
+  if (dbRole === 'owner' || dbRole === 'admin' || dbRole === 'student') {
     return dbRole;
   }
-  return inferRoleFromEmail(email);
+  return 'student';
 }
 
 /**
@@ -53,7 +55,7 @@ export function canAccessAdminUi(
   loading: boolean,
   role: UserRole | null | undefined
 ): boolean {
-  return Boolean(hasUser && !loading && role === 'admin');
+  return Boolean(hasUser && !loading && isAdminRole(role));
 }
 
 export function extractGoogleProfile(user?: User | null): UserProfile {

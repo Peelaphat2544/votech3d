@@ -80,7 +80,7 @@ Deno.serve(async (req: Request) => {
     .eq('email', callerEmail)
     .maybeSingle();
 
-  if (roleRow?.role !== 'admin') {
+  if (roleRow?.role !== 'owner' && roleRow?.role !== 'admin') {
     return jsonResponse({ error: 'อนุญาตเฉพาะผู้ดูแลระบบเท่านั้น' }, 403);
   }
 

@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { deleteBookingDriveFiles } from '../lib/storage';
+import { useAuth } from '../hooks/useAuth';
 import { usePrinters } from '../hooks/usePrinters';
-import type { AcademicTerm, Booking, PrinterStatus } from '../types/database';
+import type { AcademicTerm, Booking, PrinterStatus, UserRoleRecord } from '../types/database';
 import { PendingQueuePanel } from '../components/admin/PendingQueuePanel';
 import { ActivePrintsPanel } from '../components/admin/ActivePrintsPanel';
 import { TermManagerPanel } from '../components/admin/TermManagerPanel';
 import { CsvExportPanel } from '../components/admin/CsvExportPanel';
+import { AdminTeamPanel } from '../components/admin/AdminTeamPanel';
 import lineOaQr from '../../poster_th_3_1.png';
 import {
   CalendarIcon,
@@ -16,22 +18,30 @@ import {
   UserAdminIcon,
 } from '../components/icons/SvgIcons';
 
-type AdminTab = 'pending' | 'active' | 'terms' | 'csv';
+type AdminTab = 'pending' | 'active' | 'terms' | 'csv' | 'admins';
 
 export function AdminPage() {
+  const { user, isOwner, refreshRole } = useAuth();
   const [tab, setTab] = useState<AdminTab>('pending');
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [terms, setTerms] = useState<AcademicTerm[]>([]);
+  const [adminMembers, setAdminMembers] = useState<UserRoleRecord[]>([]);
   const [notice, setNotice] = useState<{ type: 'success' | 'warning'; text: string } | null>(null);
   const { printers, refresh: refreshPrinters } = usePrinters();
 
   async function fetchAdminData() {
-    const [{ data: bData }, { data: tData }] = await Promise.all([
+    const [{ data: bData }, { data: tData }, { data: mData }] = await Promise.all([
       supabase.from('bookings').select('*').order('created_at', { ascending: false }),
       supabase.from('academic_terms').select('*').order('start_date', { ascending: false }),
+      supabase
+        .from('users_role')
+        .select('*')
+        .in('role', ['owner', 'admin'])
+        .order('created_at', { ascending: true }),
     ]);
     setBookings((bData as Booking[]) ?? []);
     setTerms((tData as AcademicTerm[]) ?? []);
+    setAdminMembers((mData as UserRoleRecord[]) ?? []);
   }
 
   useEffect(() => {
@@ -138,6 +148,7 @@ export function AdminPage() {
     { id: 'active', label: 'ตารางพิมพ์', icon: PrinterIcon },
     { id: 'terms', label: 'ภาคเรียน', icon: CalendarIcon },
     { id: 'csv', label: 'ส่งออก CSV', icon: CsvExportIcon },
+    { id: 'admins', label: 'ผู้ดูแลระบบ', count: adminMembers.length, icon: UserAdminIcon },
   ];
 
   return (
@@ -224,6 +235,16 @@ export function AdminPage() {
         )}
         {tab === 'terms' && <TermManagerPanel terms={terms} onRefresh={fetchAdminData} />}
         {tab === 'csv' && <CsvExportPanel bookings={bookings} terms={terms} />}
+        {tab === 'admins' && (
+          <AdminTeamPanel
+            members={adminMembers}
+            currentUserEmail={user?.email ?? ''}
+            isOwner={isOwner}
+            onRefresh={fetchAdminData}
+            onOwnershipTransferred={refreshRole}
+            onNotify={setNotice}
+          />
+        )}
       </div>
 
       <section className="glass-card rounded-3xl p-5 sm:p-6">
