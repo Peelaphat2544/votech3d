@@ -1,0 +1,126 @@
+import type { PublicQueueItem } from '../../types/database';
+import { formatThaiDateTime } from '../../lib/schedule';
+import { ClockIcon, PrinterIcon, SlicerLayersIcon } from '../icons/SvgIcons';
+
+const STATUS_THAI: Record<PublicQueueItem['status'], { text: string; cls: string }> = {
+  pending: { text: 'รออนุมัติ', cls: 'border-amber-200 bg-amber-50/95 text-amber-800' },
+  approved: { text: 'อนุมัติแล้ว', cls: 'border-blue-200 bg-blue-50/95 text-blue-700' },
+  rejected: { text: 'ไม่อนุมัติ', cls: 'border-rose-200 bg-rose-50/95 text-rose-700' },
+  completed: { text: 'เสร็จสิ้น', cls: 'border-emerald-200 bg-emerald-50/95 text-emerald-700' },
+};
+
+export function ActiveQueueTable({ queue, loading }: { queue: PublicQueueItem[]; loading: boolean }) {
+  return (
+    <section className="lab-card animate-stagger overflow-hidden rounded-2xl">
+      <div className="flex items-center justify-between border-b border-slate-200/80 px-4 py-3.5 sm:px-5 sm:py-4">
+        <div className="flex items-center gap-2.5">
+          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-50 text-blue-600">
+            <SlicerLayersIcon className="h-4 w-4" />
+          </div>
+          <h2 className="font-display-tight text-base font-bold text-slate-900">คิวพิมพ์ปัจจุบัน</h2>
+        </div>
+        <span className="num-tabular rounded-full bg-slate-100/90 px-2.5 py-1 text-xs font-semibold text-slate-600">
+          {queue.length} รายการ
+        </span>
+      </div>
+
+      {loading ? (
+        <div className="p-8 text-center text-sm text-slate-500">กำลังโหลดคิว...</div>
+      ) : queue.length === 0 ? (
+        <div className="p-10 text-center text-sm text-slate-400">ยังไม่มีคิวพิมพ์</div>
+      ) : (
+        <>
+          {/* Mobile-First Scannable Queue Cards (zero horizontal scrolling) */}
+          <div className="divide-y divide-slate-200/70 md:hidden">
+            {queue.map((item) => {
+              const st = STATUS_THAI[item.status];
+              return (
+                <div key={item.booking_id} className="space-y-2.5 p-4 transition active:bg-blue-50/35">
+                  <div className="flex items-start justify-between gap-2.5">
+                    <h3 className="min-w-0 text-sm font-bold text-slate-900">{item.project_title}</h3>
+                    <span
+                      className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${st.cls}`}
+                    >
+                      {st.text}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+                    <span>
+                      {item.student_name}{' '}
+                      <span className="text-slate-400">• {item.student_class}</span>
+                    </span>
+                    <span className="num-tabular inline-flex items-center gap-1 rounded-lg border border-slate-200/80 bg-slate-50/90 px-2 py-0.5 font-medium text-slate-700">
+                      <PrinterIcon className="h-3.5 w-3.5 text-blue-600" />
+                      {item.printer_id ? `เครื่องที่ ${item.printer_id}` : 'รอจัดสรร'}
+                    </span>
+                  </div>
+
+                  <div className="num-tabular inline-flex items-center gap-1.5 rounded-lg bg-slate-50/90 px-2.5 py-1.5 text-xs text-slate-600">
+                    <ClockIcon className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                    <span>
+                      {item.start_time
+                        ? `${formatThaiDateTime(item.start_time)} – ${formatThaiDateTime(item.end_time)}`
+                        : item.estimated_minutes
+                          ? `~${item.estimated_minutes} นาที`
+                          : 'รอประเมิน'}
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Desktop & Tablet Full Table */}
+          <div className="hidden overflow-x-auto md:block">
+            <table className="w-full text-left text-sm">
+              <thead className="border-b border-slate-200/80 bg-slate-50/80 text-xs font-semibold text-slate-500">
+                <tr>
+                  <th className="px-5 py-3">ชิ้นงาน</th>
+                  <th className="px-5 py-3">ผู้จอง / ชั้น</th>
+                  <th className="px-5 py-3">เครื่องพิมพ์</th>
+                  <th className="px-5 py-3">เวลาเริ่ม - สิ้นสุด</th>
+                  <th className="px-5 py-3">สถานะ</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200/70">
+                {queue.map((item) => {
+                  const st = STATUS_THAI[item.status];
+                  return (
+                    <tr key={item.booking_id} className="transition hover:bg-blue-50/40">
+                      <td className="px-5 py-3.5 font-semibold text-slate-900">{item.project_title}</td>
+                      <td className="px-5 py-3.5 text-slate-700">
+                        {item.student_name}{' '}
+                        <span className="text-xs text-slate-500">• {item.student_class}</span>
+                      </td>
+                      <td className="num-tabular px-5 py-3.5 font-medium text-slate-700">
+                        {item.printer_id ? `เครื่องที่ ${item.printer_id}` : 'รอจัดสรร'}
+                      </td>
+                      <td className="num-tabular px-5 py-3.5 text-xs text-slate-600">
+                        <span className="inline-flex items-center gap-1.5">
+                          <ClockIcon className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                          {item.start_time
+                            ? `${formatThaiDateTime(item.start_time)} – ${formatThaiDateTime(item.end_time)}`
+                            : item.estimated_minutes
+                              ? `~${item.estimated_minutes} นาที`
+                              : 'รอประเมิน'}
+                        </span>
+                      </td>
+                      <td className="px-5 py-3.5">
+                        <span
+                          className={`inline-block rounded-full border px-2.5 py-0.5 text-xs font-semibold ${st.cls}`}
+                        >
+                          {st.text}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+    </section>
+  );
+}

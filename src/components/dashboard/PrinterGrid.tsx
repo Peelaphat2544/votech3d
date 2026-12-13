@@ -1,0 +1,147 @@
+import type { CSSProperties } from 'react';
+import type { Printer, PublicQueueItem } from '../../types/database';
+import { MaintenanceWrenchIcon, TierFastIcon, TierLongIcon, TierMidIcon } from '../icons/SvgIcons';
+import { Printer3DSvg } from '../icons/Printer3DSvg';
+
+interface PrinterGridProps {
+  printers: Printer[];
+  queue: PublicQueueItem[];
+}
+
+const STATUS_BADGE: Record<Printer['status'], { label: string; cls: string; dot: string }> = {
+  available: {
+    label: 'ว่าง',
+    cls: 'border-emerald-200 bg-emerald-50/95 text-emerald-700',
+    dot: 'bg-emerald-500',
+  },
+  printing: {
+    label: 'กำลังพิมพ์',
+    cls: 'border-blue-200 bg-blue-50/95 text-blue-700',
+    dot: 'bg-blue-500 animate-pulse',
+  },
+  maintenance: {
+    label: 'ปิดปรับปรุง',
+    cls: 'border-rose-200 bg-rose-50/95 text-rose-700',
+    dot: 'bg-rose-500',
+  },
+};
+
+function getTierIcon(printerId: Printer['id']) {
+  if (printerId === 1 || printerId === 2) return TierFastIcon;
+  if (printerId === 3) return TierMidIcon;
+  return TierLongIcon;
+}
+
+export function PrinterGrid({ printers, queue }: PrinterGridProps) {
+  return (
+    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      {printers.map((printer, index) => {
+        const badge = STATUS_BADGE[printer.status];
+        const TierIcon = getTierIcon(printer.id);
+        const activeJob = queue.find(
+          (q) => q.printer_id === printer.id && q.status === 'approved'
+        );
+        const isPrinting = printer.status === 'printing';
+        const isMaintenance = printer.status === 'maintenance';
+
+        const cardClass = isPrinting
+          ? 'lab-card-printing lab-card-hover'
+          : isMaintenance
+            ? 'lab-card-maintenance'
+            : 'lab-card lab-card-hover';
+
+        return (
+          <div
+            key={printer.id}
+            style={{ '--stagger': index + 1 } as CSSProperties}
+            className={`group animate-stagger flex flex-col justify-between gap-3 rounded-2xl p-4 ${cardClass}`}
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <div
+                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border ${
+                    isPrinting
+                      ? 'border-blue-200 bg-blue-50 text-blue-600'
+                      : isMaintenance
+                        ? 'border-rose-200 bg-rose-50 text-rose-600'
+                        : 'border-slate-200 bg-white/90 text-slate-600'
+                  }`}
+                >
+                  <TierIcon className="h-5 w-5" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="num-tabular truncate text-sm font-bold text-slate-900">
+                    เครื่องที่ {printer.id}
+                  </h3>
+                  <p className="num-tabular truncate text-xs font-medium text-slate-500">
+                    {printer.tier_label}
+                  </p>
+                </div>
+              </div>
+              <span
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${badge.cls}`}
+              >
+                <span className={`h-1.5 w-1.5 rounded-full ${badge.dot}`} />
+                {badge.label}
+              </span>
+            </div>
+
+            {/* Status-Aware 3D Printer SVG Visual Stage */}
+            <div className="space-y-2">
+              <div
+                className={`relative overflow-hidden rounded-xl border px-3 py-3 transition-colors duration-200 ${
+                  isPrinting
+                    ? 'border-blue-200/90 bg-gradient-to-b from-blue-50/85 via-white/95 to-sky-50/45'
+                    : isMaintenance
+                      ? 'lab-maintenance-stage border-rose-200/80'
+                      : 'border-slate-200/80 bg-gradient-to-b from-slate-50/85 to-white/95 group-hover:border-blue-200/80 group-hover:bg-blue-50/25'
+                }`}
+              >
+                {isPrinting && (
+                  <div
+                    className="pointer-events-none absolute inset-x-8 top-4 h-20 rounded-full bg-sky-300/25 blur-xl"
+                    aria-hidden="true"
+                  />
+                )}
+
+                {isMaintenance && (
+                  <div
+                    className="absolute right-2.5 top-2.5 z-20 flex h-7 w-7 items-center justify-center rounded-full border border-rose-200 bg-white/95 text-rose-600 shadow-xs"
+                    aria-hidden="true"
+                  >
+                    <MaintenanceWrenchIcon className="h-4 w-4" />
+                  </div>
+                )}
+
+                <Printer3DSvg
+                  status={printer.status}
+                  variant="card"
+                  className={`relative z-10 mx-auto h-24 w-auto sm:h-[104px] ${
+                    isPrinting ? 'anim-printer-idle' : ''
+                  }`}
+                />
+              </div>
+
+              {isPrinting && (
+                <div className="lab-shimmer-track h-1.5 w-full rounded-full" aria-hidden="true">
+                  <div className="lab-shimmer-bar" />
+                </div>
+              )}
+            </div>
+
+            <div className="rounded-xl border border-slate-200/80 bg-white/75 px-3 py-2 text-xs text-slate-700">
+              {activeJob ? (
+                <div className="truncate">
+                  <span className="font-semibold text-blue-600">กำลังพิมพ์:</span>{' '}
+                  {activeJob.project_title} • {activeJob.student_name}
+                </div>
+              ) : (
+                <span className="text-slate-400">ยังไม่มีคิวพิมพ์</span>
+              )}
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}

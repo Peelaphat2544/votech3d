@@ -1,0 +1,97 @@
+import { useState } from 'react';
+import { formatThaiDateTime } from '../../lib/schedule';
+import type { Booking, Printer, PrinterStatus } from '../../types/database';
+import { CheckCircleIcon, PrinterIcon } from '../icons/SvgIcons';
+import { VerifyPickupModal } from './VerifyPickupModal';
+
+interface ActivePrintsPanelProps {
+  bookings: Booking[];
+  printers: Printer[];
+  onComplete: (bookingId: string, pickupCode: string, forceOverride: boolean) => Promise<void>;
+  onUpdatePrinterStatus: (printerId: 1 | 2 | 3 | 4, status: PrinterStatus) => Promise<void>;
+}
+
+export function ActivePrintsPanel({
+  bookings,
+  printers,
+  onComplete,
+  onUpdatePrinterStatus,
+}: ActivePrintsPanelProps) {
+  const [completing, setCompleting] = useState<Booking | null>(null);
+  const approved = bookings.filter((b) => b.status === 'approved');
+
+  return (
+    <div className="space-y-6">
+      <div className="lab-card rounded-2xl p-5">
+        <div className="mb-3.5 flex items-center gap-2">
+          <PrinterIcon className="h-4 w-4 text-blue-600" />
+          <h3 className="font-display text-sm font-bold text-slate-900">สถานะเครื่องพิมพ์</h3>
+        </div>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {printers.map((p) => (
+            <div key={p.id} className="rounded-xl border border-slate-200 bg-slate-50/80 p-3.5">
+              <p className="num-tabular text-xs font-bold text-slate-900">เครื่องที่ {p.id}</p>
+              <p className="num-tabular mb-2.5 text-[11px] font-medium text-slate-500">{p.tier_label}</p>
+              <select
+                value={p.status}
+                onChange={(e) => onUpdatePrinterStatus(p.id, e.target.value as PrinterStatus)}
+                className="lab-input px-3 py-2 text-sm font-medium sm:text-xs"
+              >
+                <option value="available">ว่าง</option>
+                <option value="printing">กำลังพิมพ์</option>
+                <option value="maintenance">ปิดปรับปรุง</option>
+              </select>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div className="space-y-3">
+        <div className="flex items-center gap-2">
+          <h3 className="font-display-tight text-sm font-bold text-slate-900">คิวที่อนุมัติแล้ว</h3>
+          <span className="num-tabular rounded-full bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-blue-700">
+            {approved.length}
+          </span>
+        </div>
+        {approved.length === 0 ? (
+          <div className="lab-card rounded-2xl p-8 text-center text-sm text-slate-500">
+            ไม่มีคิวที่กำลังพิมพ์
+          </div>
+        ) : (
+          approved.map((b) => (
+            <div
+              key={b.id}
+              className="lab-card lab-card-hover flex flex-col justify-between gap-3.5 rounded-2xl p-4 sm:flex-row sm:items-center"
+            >
+              <div className="min-w-0">
+                <p className="num-tabular text-sm font-bold text-slate-900">
+                  เครื่องที่ {b.printer_id} • {b.project_title}
+                </p>
+                <p className="num-tabular mt-0.5 text-xs text-slate-600">
+                  {b.student_name} • {b.student_class} • {formatThaiDateTime(b.start_time)} –{' '}
+                  {formatThaiDateTime(b.end_time)}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCompleting(b)}
+                className="group inline-flex min-h-[44px] w-full shrink-0 items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2 text-xs font-semibold text-emerald-700 transition hover:border-emerald-300 hover:bg-emerald-100 sm:w-auto"
+              >
+                <CheckCircleIcon className="h-4 w-4" />
+                <span>ปิดงาน</span>
+              </button>
+            </div>
+          ))
+        )}
+      </div>
+
+      {completing && (
+        <VerifyPickupModal
+          booking={completing}
+          onClose={() => setCompleting(null)}
+          onConfirm={(code, forceOverride) => onComplete(completing.id, code, forceOverride)}
+        />
+      )}
+    </div>
+  );
+}

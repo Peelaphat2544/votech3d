@@ -1,0 +1,204 @@
+import { useEffect, useState } from 'react';
+import { supabase } from '../lib/supabase';
+import { usePrinters } from '../hooks/usePrinters';
+import type { AcademicTerm, Booking, PrinterStatus } from '../types/database';
+import { PendingQueuePanel } from '../components/admin/PendingQueuePanel';
+import { ActivePrintsPanel } from '../components/admin/ActivePrintsPanel';
+import { TermManagerPanel } from '../components/admin/TermManagerPanel';
+import { CsvExportPanel } from '../components/admin/CsvExportPanel';
+import {
+  CalendarIcon,
+  ClockIcon,
+  CsvExportIcon,
+  PrinterIcon,
+  UserAdminIcon,
+} from '../components/icons/SvgIcons';
+
+type AdminTab = 'pending' | 'active' | 'terms' | 'csv';
+
+export function AdminPage() {
+  const [tab, setTab] = useState<AdminTab>('pending');
+  const [bookings, setBookings] = useState<Booking[]>([]);
+  const [terms, setTerms] = useState<AcademicTerm[]>([]);
+  const [notice, setNotice] = useState<{ type: 'success' | 'warning'; text: string } | null>(null);
+  const { printers, refresh: refreshPrinters } = usePrinters();
+
+  async function fetchAdminData() {
+    const [{ data: bData }, { data: tData }] = await Promise.all([
+      supabase.from('bookings').select('*').order('created_at', { ascending: false }),
+      supabase.from('academic_terms').select('*').order('start_date', { ascending: false }),
+    ]);
+    setBookings((bData as Booking[]) ?? []);
+    setTerms((tData as AcademicTerm[]) ?? []);
+  }
+
+  useEffect(() => {
+    fetchAdminData();
+  }, []);
+
+  async function handleApprove(
+    bookingId: string,
+    payload: {
+      estimated_minutes: number;
+      printer_id: 1 | 2 | 3 | 4;
+      start_time: string;
+      buffer_minutes: number;
+    }
+  ) {
+    const { error } = await supabase
+      .from('bookings')
+      .update({
+        status: 'approved',
+        estimated_minutes: payload.estimated_minutes,
+        printer_id: payload.printer_id,
+        start_time: payload.start_time,
+        buffer_minutes: payload.buffer_minutes,
+      })
+      .eq('id', bookingId);
+    if (error) throw new Error(error.message);
+
+    // Send pickup confirmation code email to the student's @psuwit.ac.th email
+    const { error: mailError } = await supabase.functions.invoke('send-pickup-email', {
+      body: { bookingId },
+    });
+
+    if (mailError) {
+      setNotice({
+        type: 'warning',
+        text: 'อนุมัติคิวแล้ว แต่ส่งอีเมลรหัสรับชิ้นงานไม่สำเร็จ นักเรียนยังดูรหัสได้ในหน้างานของฉัน',
+      });
+    } else {
+      setNotice({
+        type: 'success',
+        text: 'อนุมัติคิวและส่งรหัสรับชิ้นงานไปยังอีเมลนักเรียนเรียบร้อยแล้ว',
+      });
+    }
+
+    await fetchAdminData();
+  }
+
+  async function handleReject(bookingId: string, reason: string) {
+    const { error } = await supabase
+      .from('bookings')
+      .update({ status: 'rejected', reject_reason: reason })
+      .eq('id', bookingId);
+    if (error) throw new Error(error.message);
+    await fetchAdminData();
+  }
+
+  async function handleComplete(bookingId: string, pickupCode: string, forceOverride: boolean) {
+    const { error } = await supabase.rpc('complete_booking_with_code', {
+      target_booking_id: bookingId,
+      input_code: pickupCode,
+      force_override: forceOverride,
+    });
+    if (error) throw new Error(error.message);
+    setNotice({
+      type: 'success',
+      text: 'ยืนยันรหัสรับชิ้นงานและปิดงานเรียบร้อยแล้ว',
+    });
+    await fetchAdminData();
+  }
+
+  async function handleUpdatePrinterStatus(printerId: 1 | 2 | 3 | 4, status: PrinterStatus) {
+    await supabase.from('printers').update({ status }).eq('id', printerId);
+    await refreshPrinters();
+  }
+
+  const pendingCount = bookings.filter((b) => b.status === 'pending').length;
+
+  const tabs: Array<{ id: AdminTab; label: string; count?: number; icon: typeof ClockIcon }> = [
+    { id: 'pending', label: 'คิวรออนุมัติ', count: pendingCount, icon: ClockIcon },
+    { id: 'active', label: 'ตารางพิมพ์', icon: PrinterIcon },
+    { id: 'terms', label: 'ภาคเรียน', icon: CalendarIcon },
+    { id: 'csv', label: 'ส่งออก CSV', icon: CsvExportIcon },
+  ];
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col gap-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+        <div className="flex items-center gap-2.5">
+          <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-blue-200 bg-blue-50 text-blue-600">
+            <UserAdminIcon className="h-5 w-5" />
+          </div>
+          <h1 className="font-display-tight text-xl font-bold text-slate-900">จัดการระบบ Votech 3D</h1>
+        </div>
+
+        <div className="grid w-full grid-cols-2 gap-1.5 rounded-2xl border border-slate-200/80 bg-slate-100/90 p-1.5 sm:inline-flex sm:w-auto sm:flex-wrap sm:p-1">
+          {tabs.map((t) => {
+            const Icon = t.icon;
+            const active = tab === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setTab(t.id)}
+                className={`group inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold transition sm:px-3.5 ${
+                  active
+                    ? 'bg-white text-blue-700 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Icon className={`h-4 w-4 shrink-0 ${active ? 'text-blue-600' : 'text-slate-400 group-hover:text-slate-700'}`} />
+                <span className="truncate">{t.label}</span>
+                {typeof t.count === 'number' && (
+                  <span
+                    className={`num-tabular rounded-full px-1.5 py-0.5 text-[10px] leading-none font-bold ${
+                      active
+                        ? 'bg-blue-100 text-blue-700'
+                        : t.count > 0
+                          ? 'bg-amber-100 text-amber-800'
+                          : 'bg-slate-200 text-slate-600'
+                    }`}
+                  >
+                    {t.count}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {notice && (
+        <div
+          className={`flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-xs font-semibold ${
+            notice.type === 'success'
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+              : 'border-amber-200 bg-amber-50 text-amber-800'
+          }`}
+        >
+          <span>{notice.text}</span>
+          <button
+            type="button"
+            onClick={() => setNotice(null)}
+            className="shrink-0 rounded-lg px-2 py-1 text-[11px] opacity-75 hover:opacity-100"
+          >
+            ปิด
+          </button>
+        </div>
+      )}
+
+      <div key={tab} className="animate-tab-fade">
+        {tab === 'pending' && (
+          <PendingQueuePanel
+            bookings={bookings}
+            printers={printers}
+            onApprove={handleApprove}
+            onReject={handleReject}
+          />
+        )}
+        {tab === 'active' && (
+          <ActivePrintsPanel
+            bookings={bookings}
+            printers={printers}
+            onComplete={handleComplete}
+            onUpdatePrinterStatus={handleUpdatePrinterStatus}
+          />
+        )}
+        {tab === 'terms' && <TermManagerPanel terms={terms} onRefresh={fetchAdminData} />}
+        {tab === 'csv' && <CsvExportPanel bookings={bookings} terms={terms} />}
+      </div>
+    </div>
+  );
+}

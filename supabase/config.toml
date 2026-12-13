@@ -1,0 +1,25 @@
+project_id = "psuwit-3d-booking"
+
+[api]
+enabled = true
+port = 54321
+schemas = ["public", "storage"]
+extra_search_path = ["public", "extensions"]
+max_rows = 1000
+
+[auth]
+enabled = true
+site_url = "http://localhost:5173"
+additional_redirect_urls = ["http://localhost:5173/**"]
+
+[functions.notify-line-broadcast]
+verify_jwt = false
+
+[functions.cleanup-retention]
+verify_jwt = false
+
+[functions.upload-to-drive]
+verify_jwt = false
+
+[functions.send-pickup-email]
+verify_jwt = false

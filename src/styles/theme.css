@@ -1,0 +1,670 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-display: "Google Sans", "Noto Sans Thai", system-ui, -apple-system, sans-serif;
+    --font-sans: "Google Sans", "Noto Sans Thai", system-ui, -apple-system, sans-serif;
+    --surface-canvas: #f8fafc;
+    --surface-card: rgba(255, 255, 255, 0.84);
+    --surface-subtle: #f1f5f9;
+    --border-subtle: rgba(226, 232, 240, 0.88);
+    --border-strong: #cbd5e1;
+    --accent-primary: #2563eb;
+    --accent-hover: #1d4ed8;
+    --accent-soft: #3b82f6;
+    --accent-tint: #eff6ff;
+    --text-primary: #0f172a;
+    --text-body: #334155;
+    --text-muted: #64748b;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    font-optical-sizing: auto;
+    background-color: var(--surface-canvas);
+    color: var(--text-primary);
+    line-height: 1.65;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+    font-optical-sizing: auto;
+    line-height: 1.2;
+  }
+}
+
+.font-display-tight {
+  font-family: var(--font-display);
+  letter-spacing: -0.025em;
+}
+
+.num-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Eye-friendly airy light canvas with layered sky-blue & indigo ambient mesh */
+.lab-canvas {
+  background-color: #f8fafc;
+  background-image:
+    radial-gradient(ellipse 65% 45% at 10% -5%, rgba(56, 189, 248, 0.14) 0%, transparent 62%),
+    radial-gradient(ellipse 55% 42% at 92% 4%, rgba(99, 102, 241, 0.1) 0%, transparent 58%),
+    radial-gradient(ellipse 50% 40% at 50% 35%, rgba(59, 130, 246, 0.06) 0%, transparent 65%),
+    radial-gradient(rgba(148, 163, 184, 0.22) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 100% 100%, 26px 26px;
+}
+
+/* Frosted Glass Cards: translucent white, hairline borders, multi-layer soft elevation */
+.lab-card,
+.iso-card {
+  background: rgba(255, 255, 255, 0.84);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(226, 232, 240, 0.88);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 1px 2px rgba(15, 23, 42, 0.04),
+    0 10px 28px -12px rgba(15, 23, 42, 0.08);
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 220ms ease,
+    background-color 220ms ease;
+}
+
+.lab-hero-glass {
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.92) 0%,
+    rgba(248, 250, 255, 0.86) 55%,
+    rgba(239, 246, 255, 0.88) 100%
+  );
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid rgba(255, 255, 255, 0.92);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.98),
+    0 1px 3px rgba(15, 23, 42, 0.04),
+    0 20px 48px -20px rgba(37, 99, 235, 0.16),
+    0 8px 24px -14px rgba(15, 23, 42, 0.08);
+}
+
+.lab-glass-dock {
+  background: rgba(255, 255, 255, 0.86);
+  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 12px 32px -8px rgba(15, 23, 42, 0.16),
+    0 2px 8px rgba(15, 23, 42, 0.06);
+}
+
+.lab-card-printing,
+.iso-card-bright {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.94) 0%,
+    rgba(239, 246, 255, 0.92) 100%
+  );
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(96, 165, 250, 0.72);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 2px 6px rgba(37, 99, 235, 0.08),
+    0 16px 36px -14px rgba(37, 99, 235, 0.24);
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 220ms ease;
+}
+
+.lab-card-maintenance {
+  background: rgba(248, 250, 252, 0.86);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(254, 205, 211, 0.85);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.8),
+    0 1px 2px rgba(15, 23, 42, 0.03),
+    0 8px 22px -12px rgba(15, 23, 42, 0.06);
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 220ms ease;
+}
+
+.lab-maintenance-stage {
+  background-color: rgba(255, 241, 242, 0.55);
+  background-image: repeating-linear-gradient(
+    -45deg,
+    rgba(254, 205, 211, 0.28),
+    rgba(254, 205, 211, 0.28) 8px,
+    rgba(255, 255, 255, 0.65) 8px,
+    rgba(255, 255, 255, 0.65) 16px
+  );
+}
+
+@media (hover: hover) {
+  .lab-card-hover:hover {
+    transform: translateY(-2px);
+    border-color: rgba(148, 163, 184, 0.55);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.95),
+      0 6px 14px rgba(15, 23, 42, 0.06),
+      0 18px 36px -14px rgba(15, 23, 42, 0.13);
+  }
+
+  .lab-card-printing.lab-card-hover:hover {
+    border-color: rgba(59, 130, 246, 0.85);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.98),
+      0 6px 16px rgba(37, 99, 235, 0.12),
+      0 22px 42px -14px rgba(37, 99, 235, 0.28);
+  }
+
+  /* Subtle 3D tilt/hover depth for flagship showcase pedestals */
+  .stage-3d-tilt {
+    transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 320ms cubic-bezier(0.22, 1, 0.36, 1),
+      border-color 240ms ease;
+    will-change: transform;
+  }
+
+  .stage-3d-tilt:hover {
+    transform: perspective(900px) rotateX(2.5deg) rotateY(-2.5deg) translateY(-4px);
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.98),
+      0 18px 38px -14px rgba(37, 99, 235, 0.26);
+  }
+}
+
+/* Primary & Semantic Buttons */
+.iso-btn-primary,
+.lab-btn-primary {
+  background: linear-gradient(135deg, #2563eb 0%, #3b82f6 100%);
+  color: #ffffff;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 1px 2px rgba(37, 99, 235, 0.2),
+    0 10px 22px -8px rgba(37, 99, 235, 0.46);
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 180ms ease,
+    filter 180ms ease;
+}
+
+.iso-btn-primary:hover:not(:disabled),
+.lab-btn-primary:hover:not(:disabled) {
+  background: linear-gradient(135deg, #1d4ed8 0%, #2563eb 100%);
+  transform: translateY(-1px);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.26),
+    0 2px 4px rgba(37, 99, 235, 0.22),
+    0 14px 26px -8px rgba(37, 99, 235, 0.52);
+}
+
+.iso-btn-primary:active:not(:disabled),
+.lab-btn-primary:active:not(:disabled) {
+  transform: translateY(0) scale(0.985);
+}
+
+.iso-btn-coral,
+.lab-btn-danger {
+  background: linear-gradient(135deg, #e11d48 0%, #f43f5e 100%);
+  color: #ffffff;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    0 1px 2px rgba(225, 29, 72, 0.18),
+    0 8px 20px -8px rgba(225, 29, 72, 0.38);
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 180ms ease;
+}
+
+.iso-btn-coral:hover:not(:disabled),
+.lab-btn-danger:hover:not(:disabled) {
+  background: linear-gradient(135deg, #be123c 0%, #e11d48 100%);
+  transform: translateY(-1px);
+}
+
+.iso-btn-coral:active:not(:disabled),
+.lab-btn-danger:active:not(:disabled) {
+  transform: translateY(0) scale(0.985);
+}
+
+.lab-btn-secondary {
+  background: rgba(255, 255, 255, 0.9);
+  border: 1px solid #cbd5e1;
+  color: #334155;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 180ms ease,
+    border-color 180ms ease,
+    color 180ms ease;
+}
+
+.lab-btn-secondary:hover:not(:disabled) {
+  background: #ffffff;
+  border-color: #94a3b8;
+  color: #0f172a;
+  transform: translateY(-1px);
+}
+
+.lab-btn-secondary:active:not(:disabled) {
+  transform: translateY(0) scale(0.985);
+}
+
+/* Clean Mobile-First Light Form Inputs (>= 44px touch height) */
+.lab-input {
+  width: 100%;
+  min-height: 44px;
+  border-radius: 0.75rem;
+  border: 1px solid #cbd5e1;
+  background-color: rgba(255, 255, 255, 0.94);
+  color: #0f172a;
+  outline: none;
+  transition: border-color 160ms ease, box-shadow 160ms ease, background-color 160ms ease;
+}
+
+.lab-input::placeholder {
+  color: #94a3b8;
+}
+
+.lab-input:hover:not(:disabled) {
+  border-color: #94a3b8;
+}
+
+.lab-input:focus {
+  border-color: #2563eb;
+  background-color: #ffffff;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14);
+}
+
+/* Keyframes: Entrance, Modal, Tab */
+@keyframes fadeSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes modalPop {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes tabFadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-stagger {
+  animation: fadeSlideUp 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation-delay: calc(var(--stagger, 0) * 65ms);
+}
+
+.animate-modal-pop {
+  animation: modalPop 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-tab-fade {
+  animation: tabFadeIn 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Keyframes: 3D Printer SVG Anatomical Motion (GPU transform/opacity only) */
+@keyframes printerHeadSweep {
+  0%, 100% {
+    transform: translateX(-10px);
+  }
+  50% {
+    transform: translateX(7px);
+  }
+}
+
+@keyframes printerFloatIdle {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+@keyframes printerLayerShimmer {
+  0% {
+    transform: translateX(-190px);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.72;
+  }
+  80% {
+    opacity: 0.72;
+  }
+  100% {
+    transform: translateX(220px);
+    opacity: 0;
+  }
+}
+
+.anim-printer-head {
+  animation: printerHeadSweep 3.2s ease-in-out infinite;
+}
+
+.anim-printer-idle {
+  animation: printerFloatIdle 4.4s ease-in-out infinite;
+}
+
+.anim-printer-layer-shimmer {
+  animation: printerLayerShimmer 2.8s ease-in-out infinite;
+}
+
+/* Status-Aware 3D Printer SVG Styling */
+.printer-svg-available {
+  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    filter 280ms ease;
+  filter: drop-shadow(0 6px 12px rgba(15, 23, 42, 0.08));
+}
+
+@media (hover: hover) {
+  .group:hover .printer-svg-available {
+    transform: translateY(-4px) scale(1.03);
+    filter: drop-shadow(0 10px 18px rgba(37, 99, 235, 0.14));
+  }
+}
+
+.printer-svg-printing {
+  filter: drop-shadow(0 10px 18px rgba(37, 99, 235, 0.22));
+}
+
+.printer-svg-maintenance {
+  filter: grayscale(0.76) saturate(0.45) contrast(0.95);
+  opacity: 0.74;
+}
+
+/* Keyframes: 3D Low-Poly Bird, Electronic Prototype & Printing Motion */
+@keyframes birdFloat {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-7px);
+  }
+}
+
+@keyframes wingFlexLeft {
+  0%, 100% {
+    transform: rotate(0deg);
+  }
+  50% {
+    transform: rotate(-5.5deg);
+  }
+}
+
+@keyframes wingFlexRight {
+  0%, 100% {
+    transform: rotate(0deg);
+  }
+  50% {
+    transform: rotate(5deg);
+  }
+}
+
+@keyframes layerScanSweep {
+  0% {
+    transform: translateY(86px);
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.9;
+  }
+  85% {
+    opacity: 0.9;
+  }
+  100% {
+    transform: translateY(-48px);
+    opacity: 0;
+  }
+}
+
+@keyframes gearSpinSlow {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes gearSpinReverse {
+  from {
+    transform: rotate(360deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+
+@keyframes traceFlow {
+  0% {
+    stroke-dashoffset: 64;
+  }
+  100% {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes circuitPulse {
+  0%, 100% {
+    opacity: 0.45;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.25);
+  }
+}
+
+@keyframes nozzleSweep {
+  0%, 100% {
+    transform: translateX(-18px);
+  }
+  50% {
+    transform: translateX(18px);
+  }
+}
+
+@keyframes nozzleGlow {
+  0%, 100% {
+    opacity: 0.55;
+    transform: scale(0.92);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.18);
+  }
+}
+
+@keyframes shimmerProgress {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(220%);
+  }
+}
+
+.anim-bird-float {
+  animation: birdFloat 4.6s ease-in-out infinite;
+}
+
+.anim-wing-left {
+  transform-box: fill-box;
+  transform-origin: 85% 75%;
+  animation: wingFlexLeft 4.6s ease-in-out infinite;
+}
+
+.anim-wing-right {
+  transform-box: fill-box;
+  transform-origin: 15% 75%;
+  animation: wingFlexRight 4.6s ease-in-out infinite;
+}
+
+.anim-layer-scan {
+  animation: layerScanSweep 4.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.anim-gear-spin {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: gearSpinSlow 14s linear infinite;
+}
+
+.anim-gear-reverse {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: gearSpinReverse 10s linear infinite;
+}
+
+.anim-trace-flow {
+  stroke-dasharray: 8 8;
+  animation: traceFlow 3.2s linear infinite;
+}
+
+.anim-circuit-pulse {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: circuitPulse 2.4s ease-in-out infinite;
+}
+
+.anim-nozzle-sweep {
+  animation: nozzleSweep 3.4s ease-in-out infinite;
+}
+
+.anim-nozzle-glow {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: nozzleGlow 1.6s ease-in-out infinite;
+}
+
+.lab-shimmer-track {
+  position: relative;
+  overflow: hidden;
+  background: #dbeafe;
+}
+
+.lab-shimmer-bar {
+  position: relative;
+  height: 100%;
+  width: 60%;
+  border-radius: 9999px;
+  background: linear-gradient(90deg, #3b82f6 0%, #2563eb 50%, #60a5fa 100%);
+  overflow: hidden;
+}
+
+.lab-shimmer-bar::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 55%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.6) 50%,
+    transparent 100%
+  );
+  animation: shimmerProgress 1.9s ease-in-out infinite;
+}
+
+/* Kubai-style 2-Keyframe Behavioral Hover Micro-Interactions (rest -> hover) */
+.kubai-icon .kubai-part {
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease;
+}
+
+.kubai-icon:hover .kubai-slide-x,
+.group:hover .kubai-icon .kubai-slide-x {
+  transform: translateX(2.5px);
+}
+
+.kubai-icon:hover .kubai-lift,
+.group:hover .kubai-icon .kubai-lift {
+  transform: translateY(-2px);
+}
+
+.kubai-icon:hover .kubai-dip,
+.group:hover .kubai-icon .kubai-dip {
+  transform: translateY(2px);
+}
+
+.kubai-icon:hover .kubai-spin,
+.group:hover .kubai-icon .kubai-spin {
+  transform: rotate(35deg);
+}
+
+.kubai-icon:hover .kubai-tick,
+.group:hover .kubai-icon .kubai-tick {
+  transform: rotate(22deg);
+}
+
+.kubai-icon:hover .kubai-lid,
+.group:hover .kubai-icon .kubai-lid {
+  transform: translateY(-1.5px) rotate(-8deg);
+}
+
+.kubai-icon:hover .kubai-pop,
+.group:hover .kubai-icon .kubai-pop {
+  transform: scale(1.08);
+}
+
+.kubai-icon:hover .kubai-wing,
+.group:hover .kubai-icon .kubai-wing {
+  transform: translateY(-1px) scale(1.04);
+}
+
+/* Accessibility: strictly honor reduced motion preference */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .anim-printer-head,
+  .anim-printer-idle,
+  .anim-printer-layer-shimmer,
+  .anim-bird-float,
+  .anim-wing-left,
+  .anim-wing-right,
+  .anim-layer-scan,
+  .anim-gear-spin,
+  .anim-gear-reverse,
+  .anim-trace-flow,
+  .anim-circuit-pulse,
+  .anim-nozzle-sweep,
+  .anim-nozzle-glow {
+    animation: none !important;
+  }
+
+  .stage-3d-tilt:hover,
+  .group:hover .printer-svg-available {
+    transform: none !important;
+  }
+}
