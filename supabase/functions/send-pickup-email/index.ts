@@ -152,7 +152,7 @@ Deno.serve(async (req: Request) => {
       redirect: 'follow',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        action: 'send_pickup_email',
+        action: 'sendEmail',
         secret: appsScriptSecret,
         to: booking.student_email,
         subject,

@@ -1,11 +1,19 @@
 import { useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../../lib/supabase';
-import { uploadBookingFileToDrive, validateBookingFiles } from '../../lib/storage';
+import {
+  sendBookingConfirmationEmail,
+  uploadBookingFileToDrive,
+  validateBookingFiles,
+} from '../../lib/storage';
 import { getBangkokDateString, getNextWeekdayDateString, isWeekend } from '../../lib/schedule';
 import { useAuth } from '../../hooks/useAuth';
 import type { AcademicTerm, BookingOption } from '../../types/database';
 import { FileDropzone } from './FileDropzone';
+import {
+  BookingConfirmationModal,
+  type BookingConfirmationData,
+} from './BookingConfirmationModal';
 import { CalendarIcon, FilamentSpoolIcon, SlicerLayersIcon } from '../icons/SvgIcons';
 
 interface BookingFormProps {
@@ -29,6 +37,7 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
   const [slicerImage, setSlicerImage] = useState<File | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [confirmation, setConfirmation] = useState<BookingConfirmationData | null>(null);
 
   const isRequestedDateWeekend = Boolean(requestedDate) && isWeekend(requestedDate);
   const minBookingDate = getBangkokDateString();
@@ -82,28 +91,51 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
           ? await uploadBookingFileToDrive(slicerImage, 'slicer', uploadMeta)
           : null;
 
-      const { error: insertError } = await supabase.from('bookings').insert({
-        id: bookingId,
-        user_id: user.id,
-        student_email: user.email,
-        student_name: studentName.trim(),
-        student_class: studentClass.trim(),
-        project_title: projectTitle.trim(),
-        term_id: activeTerm?.id ?? null,
-        requested_date: requestedDate,
-        option,
-        estimated_minutes: parsedMinutes,
-        notes: notes.trim() || null,
-        file_path: null,
-        slicer_image_path: null,
-        drive_file_id: modelDrive.fileId,
-        drive_file_url: modelDrive.fileUrl,
-        slicer_drive_file_id: slicerDrive?.fileId ?? null,
-        slicer_drive_url: slicerDrive?.fileUrl ?? null,
+      const { data: inserted, error: insertError } = await supabase
+        .from('bookings')
+        .insert({
+          id: bookingId,
+          user_id: user.id,
+          student_email: user.email,
+          student_name: studentName.trim(),
+          student_class: studentClass.trim(),
+          project_title: projectTitle.trim(),
+          term_id: activeTerm?.id ?? null,
+          requested_date: requestedDate,
+          option,
+          estimated_minutes: parsedMinutes,
+          notes: notes.trim() || null,
+          file_path: null,
+          slicer_image_path: null,
+          drive_file_id: modelDrive.fileId,
+          drive_file_url: modelDrive.fileUrl,
+          slicer_drive_file_id: slicerDrive?.fileId ?? null,
+          slicer_drive_url: slicerDrive?.fileUrl ?? null,
+        })
+        .select('id, pickup_code, student_email, student_class, project_title, option')
+        .single();
+
+      if (insertError || !inserted) {
+        throw new Error(insertError?.message ?? 'ไม่สามารถบันทึกคำขอจองได้');
+      }
+
+      const emailSent = await sendBookingConfirmationEmail(inserted.id);
+
+      setConfirmation({
+        pickupCode: inserted.pickup_code ?? '',
+        projectTitle: inserted.project_title,
+        studentClass: inserted.student_class,
+        studentEmail: inserted.student_email,
+        option: inserted.option as BookingOption,
+        emailSent,
       });
 
-      if (insertError) throw new Error(insertError.message);
-      navigate('/my-bookings');
+      // Reset inputs for optional next booking
+      setProjectTitle('');
+      setEstimatedMinutes('');
+      setNotes('');
+      setModelFile(null);
+      setSlicerImage(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'เกิดข้อผิดพลาดในการส่งคำขอจอง');
     } finally {
@@ -278,6 +310,17 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
           {submitting ? 'กำลังส่งคำขอ...' : 'ส่งคำขอจองคิว'}
         </button>
       </div>
+
+      {confirmation && (
+        <BookingConfirmationModal
+          data={confirmation}
+          onGoToBookings={() => {
+            setConfirmation(null);
+            navigate('/my-bookings');
+          }}
+          onClose={() => setConfirmation(null)}
+        />
+      )}
     </form>
   );
 }

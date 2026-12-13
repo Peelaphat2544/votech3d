@@ -1,11 +1,18 @@
 import { useState, type CSSProperties } from 'react';
 import { useAuth } from '../hooks/useAuth';
 import { useMyBookings } from '../hooks/useQueue';
-import { getSignedModelUrl, removeBookingFiles } from '../lib/storage';
+import { deleteBookingDriveFiles, getSignedModelUrl } from '../lib/storage';
 import { formatThaiDate, formatThaiDateTime } from '../lib/schedule';
 import { supabase } from '../lib/supabase';
 import type { Booking } from '../types/database';
-import { ClockIcon, DownloadIcon, SlicerLayersIcon, TrashIcon } from '../components/icons/SvgIcons';
+import {
+  CheckCircleIcon,
+  ClockIcon,
+  CopyIcon,
+  DownloadIcon,
+  SlicerLayersIcon,
+  TrashIcon,
+} from '../components/icons/SvgIcons';
 
 const STATUS_THAI: Record<Booking['status'], { label: string; cls: string }> = {
   pending: { label: 'รออนุมัติ', cls: 'border-amber-200 bg-amber-50 text-amber-800' },
@@ -18,7 +25,27 @@ export function MyBookingsPage() {
   const { user } = useAuth();
   const { bookings, loading, refresh } = useMyBookings(user?.id);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  async function handleCopyPickupCode(bookingId: string, code: string) {
+    try {
+      await navigator.clipboard.writeText(code);
+    } catch {
+      const textarea = document.createElement('textarea');
+      textarea.value = code;
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      document.execCommand('copy');
+      document.body.removeChild(textarea);
+    }
+    setCopiedId(bookingId);
+    window.setTimeout(() => {
+      setCopiedId((prev) => (prev === bookingId ? null : prev));
+    }, 1800);
+  }
 
   async function handleOpenModel(booking: Booking) {
     if (booking.drive_file_url) {
@@ -38,7 +65,15 @@ export function MyBookingsPage() {
     setError(null);
     setCancellingId(booking.id);
     try {
-      await removeBookingFiles([booking.file_path, booking.slicer_image_path]);
+      const hasAnyFile = Boolean(
+        booking.drive_file_id ||
+          booking.slicer_drive_file_id ||
+          booking.file_path ||
+          booking.slicer_image_path
+      );
+      if (hasAnyFile) {
+        await deleteBookingDriveFiles(booking.id);
+      }
       const { error: delError } = await supabase
         .from('bookings')
         .delete()
@@ -113,12 +148,29 @@ export function MyBookingsPage() {
                     </span>
                   </p>
                 )}
-                {b.status === 'approved' && b.pickup_code && (
+                {(b.status === 'pending' || b.status === 'approved') && b.pickup_code && (
                   <div className="num-tabular mt-1 inline-flex items-center gap-2 rounded-xl border border-blue-200 bg-blue-50/90 px-3 py-1.5 text-xs font-semibold text-blue-800">
                     <span>รหัสรับชิ้นงาน:</span>
-                    <span className="font-display-tight text-sm font-bold tracking-wider text-blue-700">
+                    <span className="font-display-tight text-sm font-bold tracking-[0.14em] text-blue-700">
                       {b.pickup_code}
                     </span>
+                    <button
+                      type="button"
+                      onClick={() => handleCopyPickupCode(b.id, b.pickup_code!)}
+                      className="inline-flex items-center gap-1 rounded-lg bg-white/90 px-2 py-0.5 text-[11px] font-semibold text-blue-700 ring-1 ring-blue-200/80 transition hover:bg-blue-100/60"
+                    >
+                      {copiedId === b.id ? (
+                        <>
+                          <CheckCircleIcon className="h-3.5 w-3.5 text-emerald-600" />
+                          <span className="text-emerald-700">คัดลอกแล้ว</span>
+                        </>
+                      ) : (
+                        <>
+                          <CopyIcon className="h-3.5 w-3.5" />
+                          <span>คัดลอก</span>
+                        </>
+                      )}
+                    </button>
                   </div>
                 )}
                 {b.reject_reason && (

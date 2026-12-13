@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { supabase } from '../lib/supabase';
+import { deleteBookingDriveFiles } from '../lib/storage';
 import { usePrinters } from '../hooks/usePrinters';
 import type { AcademicTerm, Booking, PrinterStatus } from '../types/database';
 import { PendingQueuePanel } from '../components/admin/PendingQueuePanel';
@@ -94,10 +95,20 @@ export function AdminPage() {
       force_override: forceOverride,
     });
     if (error) throw new Error(error.message);
-    setNotice({
-      type: 'success',
-      text: 'ยืนยันรหัสรับชิ้นงานและปิดงานเรียบร้อยแล้ว',
-    });
+
+    try {
+      await deleteBookingDriveFiles(bookingId);
+      setNotice({
+        type: 'success',
+        text: 'ยืนยันรหัสรับชิ้นงาน ปิดงาน และลบไฟล์ใน Google Drive เรียบร้อยแล้ว',
+      });
+    } catch {
+      setNotice({
+        type: 'warning',
+        text: 'ยืนยันรหัสและปิดงานแล้ว แต่ลบไฟล์ใน Google Drive ไม่สำเร็จ ระบบจะล้างไฟล์ให้อัตโนมัติตามรอบ',
+      });
+    }
+
     await fetchAdminData();
   }
 

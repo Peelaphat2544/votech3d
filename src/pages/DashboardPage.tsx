@@ -2,6 +2,7 @@ import { HeroBanner } from '../components/dashboard/HeroBanner';
 import { PrinterGrid } from '../components/dashboard/PrinterGrid';
 import { UsageGauges } from '../components/dashboard/UsageGauges';
 import { ActiveQueueTable } from '../components/dashboard/ActiveQueueTable';
+import { StudentGuideSection } from '../components/dashboard/StudentGuideSection';
 import { useActiveTerm } from '../hooks/useActiveTerm';
 import { usePrinters } from '../hooks/usePrinters';
 import { usePublicQueue } from '../hooks/useQueue';
@@ -25,6 +26,8 @@ export function DashboardPage() {
       </section>
 
       <ActiveQueueTable queue={queue} loading={queueLoading} />
+
+      <StudentGuideSection />
     </div>
   );
 }

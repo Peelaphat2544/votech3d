@@ -29,6 +29,32 @@ export function inferRoleFromEmail(email?: string | null): UserRole {
   return 'admin';
 }
 
+/**
+ * Authoritative role resolution:
+ * - If `users_role` has an explicit role ('admin' | 'student'), honor it.
+ * - Otherwise fall back to the @psuwit.ac.th email pattern.
+ */
+export function resolveEffectiveRole(
+  dbRole: UserRole | null | undefined,
+  email?: string | null
+): UserRole {
+  if (dbRole === 'admin' || dbRole === 'student') {
+    return dbRole;
+  }
+  return inferRoleFromEmail(email);
+}
+
+/**
+ * Strictly determine whether the Admin menu/UI should be rendered.
+ */
+export function canAccessAdminUi(
+  hasUser: boolean,
+  loading: boolean,
+  role: UserRole | null | undefined
+): boolean {
+  return Boolean(hasUser && !loading && role === 'admin');
+}
+
 export function extractGoogleProfile(user?: User | null): UserProfile {
   const meta = (user?.user_metadata ?? {}) as Record<string, unknown>;
   const rawName =

@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { inferRoleFromEmail, isAllowedSchoolEmail } from './auth';
+import {
+  canAccessAdminUi,
+  inferRoleFromEmail,
+  isAllowedSchoolEmail,
+  resolveEffectiveRole,
+} from './auth';
 
 describe('isAllowedSchoolEmail & inferRoleFromEmail (@psuwit.ac.th)', () => {
   it('allows only @psuwit.ac.th emails', () => {
@@ -24,5 +29,22 @@ describe('isAllowedSchoolEmail & inferRoleFromEmail (@psuwit.ac.th)', () => {
   it('defaults to student for non-school emails', () => {
     expect(inferRoleFromEmail('teacher@gmail.com')).toBe('student');
     expect(inferRoleFromEmail(undefined)).toBe('student');
+  });
+});
+
+describe('resolveEffectiveRole & canAccessAdminUi', () => {
+  it('prioritizes explicit database role over email inference', () => {
+    expect(resolveEffectiveRole('student', 'somchai@psuwit.ac.th')).toBe('student');
+    expect(resolveEffectiveRole('admin', '65123@psuwit.ac.th')).toBe('admin');
+    expect(resolveEffectiveRole(undefined, '65123@psuwit.ac.th')).toBe('student');
+    expect(resolveEffectiveRole(null, 'somchai@psuwit.ac.th')).toBe('admin');
+  });
+
+  it('strictly hides admin UI for students, guests, or while loading', () => {
+    expect(canAccessAdminUi(true, false, 'admin')).toBe(true);
+    expect(canAccessAdminUi(true, false, 'student')).toBe(false);
+    expect(canAccessAdminUi(true, true, 'admin')).toBe(false);
+    expect(canAccessAdminUi(false, false, 'admin')).toBe(false);
+    expect(canAccessAdminUi(true, false, null)).toBe(false);
   });
 });

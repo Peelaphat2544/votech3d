@@ -163,3 +163,38 @@ export async function removeBookingFiles(paths: Array<string | null | undefined>
     throw new Error(`ลบไฟล์ใน Storage ไม่สำเร็จ: ${error.message}`);
   }
 }
+
+export async function deleteBookingDriveFiles(bookingId: string): Promise<void> {
+  const { data, error } = await supabase.functions.invoke('delete-drive-files', {
+    body: { bookingId },
+  });
+
+  if (error) {
+    let serverMessage: string | null = null;
+    try {
+      const ctx = (error as { context?: Response }).context;
+      if (ctx && typeof ctx.json === 'function') {
+        const errBody = (await ctx.json()) as { error?: string };
+        if (errBody?.error) serverMessage = errBody.error;
+      }
+    } catch {
+      // ignore body parsing failure
+    }
+    throw new Error(serverMessage ?? `ลบไฟล์ใน Google Drive ไม่สำเร็จ: ${error.message}`);
+  }
+
+  const result = data as { ok?: boolean; error?: string } | null;
+  if (result && result.ok === false) {
+    throw new Error(result.error ?? 'ลบไฟล์ใน Google Drive ไม่สำเร็จ');
+  }
+}
+
+export async function sendBookingConfirmationEmail(bookingId: string): Promise<boolean> {
+  const { data, error } = await supabase.functions.invoke('send-booking-email', {
+    body: { bookingId },
+  });
+
+  if (error) return false;
+  const result = data as { ok?: boolean } | null;
+  return Boolean(result?.ok);
+}

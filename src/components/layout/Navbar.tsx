@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useAuth } from '../../hooks/useAuth';
-import { signInWithGooglePsuwit, signOut } from '../../lib/auth';
+import { canAccessAdminUi, signInWithGooglePsuwit, signOut } from '../../lib/auth';
 import {
   HomeNavIcon,
   PrinterIcon,
@@ -11,7 +11,7 @@ import {
 } from '../icons/SvgIcons';
 
 export function Navbar() {
-  const { user, role, profile } = useAuth();
+  const { user, role, profile, loading } = useAuth();
   const { pathname } = useLocation();
   const [avatarFailed, setAvatarFailed] = useState(false);
 
@@ -19,11 +19,13 @@ export function Navbar() {
     setAvatarFailed(false);
   }, [profile.avatarUrl]);
 
+  const isAdmin = canAccessAdminUi(Boolean(user), loading, role);
+
   const navLinks = [
     { to: '/', label: 'หน้าหลัก', icon: HomeNavIcon },
     { to: '/book', label: 'จองคิวพิมพ์', icon: PrinterIcon },
     { to: '/my-bookings', label: 'งานของฉัน', icon: SlicerLayersIcon },
-    ...(role === 'admin' ? [{ to: '/admin', label: 'ผู้ดูแลระบบ', icon: UserAdminIcon }] : []),
+    ...(isAdmin ? [{ to: '/admin', label: 'ผู้ดูแลระบบ', icon: UserAdminIcon }] : []),
   ];
 
   const dockGridClass = navLinks.length === 4 ? 'grid-cols-4' : 'grid-cols-3';
@@ -94,12 +96,12 @@ export function Navbar() {
                     </p>
                     <span
                       className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                        role === 'admin'
+                        isAdmin
                           ? 'bg-blue-100 text-blue-700'
                           : 'bg-slate-200/80 text-slate-600'
                       }`}
                     >
-                      {role === 'admin' ? 'ผู้ดูแลระบบ' : 'นักเรียน'}
+                      {isAdmin ? 'ผู้ดูแลระบบ' : 'นักเรียน'}
                     </span>
                   </div>
                 </div>

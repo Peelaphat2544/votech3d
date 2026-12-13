@@ -65,11 +65,11 @@ export function VerifyPickupModal({ booking, onClose, onConfirm }: VerifyPickupM
             disabled={forceOverride}
             value={code}
             onChange={(e) => setCode(e.target.value.toUpperCase())}
-            placeholder="เช่น V3D-4829 หรือ 4829"
-            className="lab-input num-tabular px-3.5 py-2.5 text-base font-bold tracking-wider uppercase disabled:opacity-50 sm:text-sm"
+            placeholder="เช่น K7M9P2"
+            className="lab-input num-tabular px-3.5 py-2.5 text-base font-bold tracking-[0.16em] uppercase disabled:opacity-50 sm:text-sm"
           />
           <p className="mt-1.5 text-[11px] text-slate-500">
-            กรอกรหัสที่ส่งไปยังอีเมลนักเรียนหรือแสดงในหน้างานของฉัน
+            กรอกรหัสยืนยัน 6 หลักที่นักเรียนได้รับตอนจองคิว ในอีเมล หรือหน้างานของฉัน
           </p>
         </div>
 

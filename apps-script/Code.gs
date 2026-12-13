@@ -1,12 +1,12 @@
 /**
- * Votech 3D — Google Apps Script Web App for Google Drive File Upload & Cleanup
+ * Votech 3D — Google Apps Script Web App for Google Drive File Upload, Cleanup & Email
  *
  * Deployment steps (see SETUP.md for full Thai guide):
  * 1. Paste this file into Google Apps Script (Code.gs).
  * 2. Open Project Settings -> Script Properties and add:
  *    - DRIVE_FOLDER_ID     : Target Google Drive Folder ID
  *    - APPS_SCRIPT_SECRET  : Strong shared random secret (must match Supabase Secret)
- * 3. Deploy -> New deployment -> Web app:
+ * 3. Deploy -> Manage deployments -> Edit -> New version -> Deploy:
  *    - Execute as: Me
  *    - Who has access: Anyone
  * 4. Copy the Web App URL into Supabase Secret `GOOGLE_APPS_SCRIPT_URL`.
@@ -63,26 +63,63 @@ function doPost(e) {
 
     const action = payload.action || 'upload';
 
-    // Optional cleanup action: move expired Drive file to Trash
+    // Cleanup action: move one or more Drive files to Trash gracefully
     if (action === 'delete') {
-      const fileId = String(payload.fileId || '').trim();
-      if (!fileId) {
-        return jsonResponse({ ok: false, error: 'Missing fileId' });
+      const rawIds = Array.isArray(payload.fileIds)
+        ? payload.fileIds
+        : payload.fileId
+          ? [payload.fileId]
+          : [];
+      const fileIds = rawIds
+        .map(function (id) {
+          return String(id || '').trim();
+        })
+        .filter(Boolean);
+
+      if (fileIds.length === 0) {
+        return jsonResponse({ ok: true, deleted: [], skipped: [] });
       }
-      const targetFile = DriveApp.getFileById(fileId);
-      targetFile.setTrashed(true);
-      return jsonResponse({ ok: true, deleted: true, fileId: fileId });
+
+      const deleted = [];
+      const skipped = [];
+
+      for (let i = 0; i < fileIds.length; i++) {
+        const id = fileIds[i];
+        try {
+          const targetFile = DriveApp.getFileById(id);
+          if (!targetFile.isTrashed()) {
+            targetFile.setTrashed(true);
+          }
+          deleted.push(id);
+        } catch (fileErr) {
+          // Gracefully ignore already-deleted or missing files
+          skipped.push({
+            fileId: id,
+            reason: fileErr && fileErr.message ? fileErr.message : String(fileErr),
+          });
+        }
+      }
+
+      return jsonResponse({
+        ok: true,
+        deleted: deleted,
+        skipped: skipped,
+      });
     }
 
-    // Send pickup confirmation code email to the student's @psuwit.ac.th email
-    if (action === 'send_pickup_email') {
+    // Email notification action (supports both `sendEmail` and legacy `send_pickup_email`)
+    if (action === 'sendEmail' || action === 'send_pickup_email') {
       const to = String(payload.to || '').trim();
       const subject = String(payload.subject || 'Votech 3D รหัสยืนยันรับชิ้นงาน').trim();
-      const textBody = String(payload.textBody || '').trim();
+      const textBody = String(payload.textBody || payload.body || '').trim();
       const htmlBody = String(payload.htmlBody || '').trim();
 
       if (!to || !textBody) {
         return jsonResponse({ ok: false, error: 'Missing recipient or email body' });
+      }
+
+      if (!to.toLowerCase().endsWith('@psuwit.ac.th')) {
+        return jsonResponse({ ok: false, error: 'Recipient domain not allowed' });
       }
 
       MailApp.sendEmail({

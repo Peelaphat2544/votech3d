@@ -37,7 +37,7 @@
    - **Description:** `Votech 3D Uploader v1`
    - **Execute as:** `Me`
    - **Who has access:** `Anyone`
-4. กด **Deploy** → กด **Authorize access** และอนุญาตสิทธิ์ Google Drive ให้เรียบร้อย
+4. กด **Deploy** → กด **Authorize access** และอนุญาตสิทธิ์ Google Drive และ Gmail/MailApp ให้เรียบร้อย
 5. คัดลอก **Web app URL** (ขึ้นต้นด้วย `https://script.google.com/macros/s/.../exec`) เก็บไว้ใช้ในส่วนที่ 2
 
 > **หมายเหตุเมื่อแก้ไขโค้ด `Code.gs` ในอนาคต:** ต้องกด **Deploy → Manage deployments → แก้ไข (ไอคอนดินสอ) → Version: New version → Deploy** เสมอเพื่อให้โค้ดใหม่มีผลบน URL เดิม
@@ -68,10 +68,13 @@ supabase secrets set --project-ref <SUPABASE_PROJECT_REF> \
 ### 3. Deploy Edge Functions
 ```bash
 supabase functions deploy upload-to-drive --project-ref <SUPABASE_PROJECT_REF> --no-verify-jwt
+supabase functions deploy delete-drive-files --project-ref <SUPABASE_PROJECT_REF> --no-verify-jwt
+supabase functions deploy send-booking-email --project-ref <SUPABASE_PROJECT_REF> --no-verify-jwt
+supabase functions deploy send-pickup-email --project-ref <SUPABASE_PROJECT_REF> --no-verify-jwt
 supabase functions deploy notify-line-broadcast --project-ref <SUPABASE_PROJECT_REF> --no-verify-jwt
 supabase functions deploy cleanup-retention --project-ref <SUPABASE_PROJECT_REF> --no-verify-jwt
 ```
-*(หมายเหตุ: `upload-to-drive` ใช้ `--no-verify-jwt` เพื่อให้เบราว์เซอร์ส่ง `OPTIONS` CORS preflight ผ่านได้ และตรวจสอบ Supabase JWT + อีเมล `@psuwit.ac.th` อย่างเข้มงวดภายในตัวฟังก์ชันเอง)*
+*(หมายเหตุ: Edge Functions ที่เรียกจากเบราว์เซอร์ใช้ `--no-verify-jwt` เพื่อให้ `OPTIONS` CORS preflight ผ่านได้ และตรวจสอบ Supabase JWT + อีเมล `@psuwit.ac.th` + สิทธิ์เจ้าของ/ผู้ดูแลระบบอย่างเข้มงวดภายในตัวฟังก์ชันเอง)*
 
 ### 4. ตั้งค่า Supabase Vault สำหรับ Database Trigger & Cron
 รันใน **Supabase Dashboard → SQL Editor**:

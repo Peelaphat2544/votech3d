@@ -573,3 +573,74 @@ export function MaintenanceWrenchIcon({ className, ...props }: SVGProps<SVGSVGEl
     </svg>
   );
 }
+
+/**
+ * CopyIcon — Kubai 24x24 Line-Duotone Clipboard Copy
+ */
+export function CopyIcon({ className, ...props }: SVGProps<SVGSVGElement>) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.75}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={mergeClass('kubai-icon', className)}
+      {...props}
+    >
+      <rect x="9" y="8.5" width="10.5" height="11.5" rx="2.5" fill="currentColor" fillOpacity="0.14" className="kubai-part kubai-pop" />
+      <path d="M15.5 8.5V6.5a2.5 2.5 0 0 0-2.5-2.5H7a2.5 2.5 0 0 0-2.5 2.5v8.5a2.5 2.5 0 0 0 2.5 2.5h2" />
+    </svg>
+  );
+}
+
+/**
+ * TicketCodeIcon — Kubai 24x24 Line-Duotone Pickup Confirmation Ticket
+ */
+export function TicketCodeIcon({ className, ...props }: SVGProps<SVGSVGElement>) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.75}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={mergeClass('kubai-icon', className)}
+      {...props}
+    >
+      <path
+        d="M4.5 7.5a2 2 0 0 1 2-2h11a2 2 0 0 1 2 2v2.4a2.1 2.1 0 0 0 0 4.2v2.4a2 2 0 0 1-2 2h-11a2 2 0 0 1-2-2v-2.4a2.1 2.1 0 0 0 0-4.2V7.5Z"
+        fill="currentColor"
+        fillOpacity="0.12"
+        className="kubai-part kubai-pop"
+      />
+      <path d="M9.5 9.5h5M9.5 14.5h3.5" />
+    </svg>
+  );
+}
+
+/**
+ * MailCheckIcon — Kubai 24x24 Line-Duotone Confirmation Email Envelope
+ */
+export function MailCheckIcon({ className, ...props }: SVGProps<SVGSVGElement>) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.75}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={mergeClass('kubai-icon', className)}
+      {...props}
+    >
+      <rect x="3.5" y="5.5" width="17" height="13" rx="2.5" fill="currentColor" fillOpacity="0.12" />
+      <path d="M4.5 7.5 12 12.8l7.5-5.3" className="kubai-part kubai-lift" />
+    </svg>
+  );
+}

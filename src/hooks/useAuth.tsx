@@ -1,10 +1,10 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Session, User } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
 import {
   extractGoogleProfile,
-  inferRoleFromEmail,
   isAllowedSchoolEmail,
+  resolveEffectiveRole,
   signOut,
   type UserProfile,
 } from '../lib/auth';
@@ -36,8 +36,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [profile, setProfile] = useState<UserProfile>(EMPTY_PROFILE);
   const [loading, setLoading] = useState(true);
   const [domainError, setDomainError] = useState<string | null>(null);
+  const syncSeqRef = useRef(0);
 
   async function syncSession(nextSession: Session | null) {
+    const seq = ++syncSeqRef.current;
+
     if (!nextSession?.user) {
       setSession(null);
       setRole('student');
@@ -50,6 +53,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (!isAllowedSchoolEmail(email)) {
       setDomainError('อนุญาตเฉพาะบัญชี Google ของโรงเรียนเท่านั้น');
       await signOut();
+      if (seq !== syncSeqRef.current) return;
       setSession(null);
       setRole('student');
       setProfile(EMPTY_PROFILE);
@@ -57,11 +61,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return;
     }
 
+    setLoading(true);
     setDomainError(null);
     setSession(nextSession);
 
     const googleProfile = extractGoogleProfile(nextSession.user);
-    const inferredRole = inferRoleFromEmail(email);
 
     const { data } = await supabase
       .from('users_role')
@@ -69,8 +73,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .eq('email', email.toLowerCase())
       .maybeSingle();
 
+    if (seq !== syncSeqRef.current) return;
+
     const dbRole = data?.role as UserRole | undefined;
-    setRole(dbRole === 'admin' || inferredRole === 'admin' ? 'admin' : 'student');
+    setRole(resolveEffectiveRole(dbRole, email));
     setProfile({
       fullName: (data?.full_name as string | null)?.trim() || googleProfile.fullName,
       avatarUrl: (data?.avatar_url as string | null)?.trim() || googleProfile.avatarUrl,
