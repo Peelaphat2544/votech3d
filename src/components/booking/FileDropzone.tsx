@@ -1,4 +1,4 @@
-import { useId, type ChangeEvent } from 'react';
+import { useEffect, useId, useState, type ChangeEvent } from 'react';
 import { formatUploadBytes } from '../../lib/storage';
 import { UploadModelIcon } from '../icons/SvgIcons';
 
@@ -22,11 +22,19 @@ export function FileDropzone({
   onChange,
 }: FileDropzoneProps) {
   const inputId = useId();
+  const [inputResetKey, setInputResetKey] = useState(0);
+
+  // Reset the native <input> only when no valid file is held (after clear, rejection, or successful submit).
+  // Never clear e.target.value inside onChange while a valid file is attached, because Android Chromium/WebView
+  // can detach the underlying content:// URI handle and abort subsequent XHR uploads with ERR_UPLOAD_FILE_CHANGED.
+  useEffect(() => {
+    if (!file) {
+      setInputResetKey((prev) => prev + 1);
+    }
+  }, [file, errorMessage]);
 
   function handleInputChange(e: ChangeEvent<HTMLInputElement>) {
     const selected = e.target.files?.[0] ?? null;
-    // Reset native input value so re-selecting the same file after an error/clear always fires onChange
-    e.target.value = '';
     if (selected) {
       onChange(selected);
     }
@@ -38,6 +46,7 @@ export function FileDropzone({
 
       {/* Keep native file input outside <label> as sr-only (avoid display:none & JS .click() bugs on Android 15 / LINE WebView) */}
       <input
+        key={inputResetKey}
         id={inputId}
         type="file"
         accept={accept}

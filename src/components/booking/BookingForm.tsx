@@ -4,6 +4,7 @@ import { supabase } from '../../lib/supabase';
 import {
   BOOKING_PROGRESS_RANGES,
   formatUploadBytes,
+  getFreshUploadAccessToken,
   mapUploadBytesToProgress,
   rollbackUploadedDriveFiles,
   sendBookingConfirmationEmail,
@@ -39,12 +40,14 @@ interface SubmissionProgressState {
   progress: number;
   statusText: string;
   transferDetail?: string;
+  errorMessage?: string | null;
 }
 
 const INITIAL_PROGRESS_STATE: SubmissionProgressState = {
   isOpen: false,
   progress: 0,
   statusText: '',
+  errorMessage: null,
 };
 
 const PROGRESS_TEXT = {
@@ -156,6 +159,7 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
       progress: clamped,
       statusText,
       transferDetail,
+      errorMessage: null,
     });
   }
 
@@ -279,14 +283,10 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
 
     const uploadedForRollback: DriveUploadResult[] = [];
     try {
-      // Stage 1: 0–15% — client validation, session check & FormData preparation
+      // Stage 1: 0–15% — client validation, fresh session token & upload queue preparation
       updateProgress(4, PROGRESS_TEXT.PREPARE, undefined, true);
 
-      const { data: sessionData, error: sessionErr } = await supabase.auth.getSession();
-      const accessToken = sessionData.session?.access_token;
-      if (sessionErr || !accessToken) {
-        throw new Error('เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่');
-      }
+      const accessToken = await getFreshUploadAccessToken();
 
       const bookingId = crypto.randomUUID();
       const uploadMeta = {
@@ -451,8 +451,14 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
         await rollbackUploadedDriveFiles(uploadedForRollback);
       }
       if (!isMountedRef.current) return;
-      setProgressState(INITIAL_PROGRESS_STATE);
-      setError(err instanceof Error ? err.message : 'เกิดข้อผิดพลาดในการส่งคำขอจอง');
+      const message = err instanceof Error ? err.message : 'เกิดข้อผิดพลาดในการส่งคำขอจอง';
+      setError(message);
+      setProgressState((prev) => ({
+        isOpen: true,
+        progress: prev.progress,
+        statusText: 'ไม่สามารถส่งคำขอจองได้',
+        errorMessage: message,
+      }));
     } finally {
       stopAsymptoticProgress();
       abortControllerRef.current = null;
@@ -648,6 +654,8 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
         statusText={progressState.statusText}
         transferDetail={progressState.transferDetail}
         projectTitle={projectTitle}
+        errorMessage={progressState.errorMessage}
+        onCloseError={() => setProgressState(INITIAL_PROGRESS_STATE)}
       />
 
       {confirmation && (

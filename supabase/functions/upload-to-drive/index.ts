@@ -8,6 +8,7 @@ const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
+  'Access-Control-Max-Age': '86400',
 };
 
 function jsonResponse(body: Record<string, unknown>, status: number): Response {
@@ -105,7 +106,7 @@ async function signRollbackToken(
 
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') {
-    return new Response(null, { status: 204, headers: CORS_HEADERS });
+    return new Response('ok', { status: 200, headers: CORS_HEADERS });
   }
 
   if (req.method !== 'POST') {
@@ -153,7 +154,11 @@ Deno.serve(async (req: Request) => {
   let formData: FormData;
   try {
     formData = await req.formData();
-  } catch {
+  } catch (err) {
+    console.error('[upload-to-drive] Failed to parse FormData payload', {
+      contentType: req.headers.get('content-type') ?? '',
+      message: err instanceof Error ? err.message : String(err),
+    });
     return jsonResponse({ error: 'รูปแบบข้อมูลอัปโหลดไม่ถูกต้อง' }, 400);
   }
 

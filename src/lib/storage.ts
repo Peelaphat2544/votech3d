@@ -4,7 +4,7 @@ import type { BookingOption } from '../types/database';
 const LEGACY_BUCKET = '3d-models';
 export const MAX_UPLOAD_FILE_SIZE_BYTES = 25 * 1024 * 1024; // 25 MB
 export const ALLOWED_SLICER_IMAGE_EXTS = ['png', 'jpg', 'jpeg', 'webp'] as const;
-export const UPLOAD_TIMEOUT_MS = 180_000; // 3 minutes for large files + Apps Script Drive save
+export const UPLOAD_TIMEOUT_MS = 120_000; // 120 seconds for slower mobile networks
 
 export const BOOKING_PROGRESS_RANGES = {
   PREPARE_END: 15,
@@ -185,27 +185,49 @@ function parseUploadJsonResponse(rawText: string): {
   }
 }
 
-export async function uploadBookingFileToDrive(
-  file: File,
+class XhrNetworkUploadError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status = 0) {
+    super(message);
+    this.name = 'XhrNetworkUploadError';
+    this.status = status;
+  }
+}
+
+export async function getFreshUploadAccessToken(): Promise<string> {
+  const { data: sessionData, error: sessionErr } = await supabase.auth.getSession();
+  if (sessionErr) {
+    throw new Error('อัปโหลดไม่สำเร็จ: ตรวจสอบเซสชันไม่สำเร็จ กรุณาเข้าสู่ระบบใหม่');
+  }
+
+  let session = sessionData.session;
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (session?.expires_at && session.expires_at - nowSec < 60) {
+    const { data: refreshed } = await supabase.auth.refreshSession();
+    if (refreshed.session?.access_token) {
+      session = refreshed.session;
+    }
+  }
+
+  const token = session?.access_token?.trim();
+  if (!token) {
+    throw new Error('อัปโหลดไม่สำเร็จ HTTP 401: เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่');
+  }
+
+  return token;
+}
+
+function executeUploadXhr(
+  fileBlob: Blob,
+  fileName: string,
   kind: 'model' | 'slicer',
   metadata: DriveUploadMetadata,
+  accessToken: string,
   options?: DriveUploadOptions
 ): Promise<DriveUploadResult> {
-  if (file.size > MAX_UPLOAD_FILE_SIZE_BYTES) {
-    throw new Error('ขนาดไฟล์ต้องไม่เกิน 25 MB');
-  }
-
-  let accessToken = options?.accessToken?.trim();
-  if (!accessToken) {
-    const { data: sessionData, error: sessionErr } = await supabase.auth.getSession();
-    if (sessionErr || !sessionData.session?.access_token) {
-      throw new Error('เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่');
-    }
-    accessToken = sessionData.session.access_token;
-  }
-
   const formData = new FormData();
-  formData.append('file', file);
+  formData.append('file', fileBlob, fileName);
   formData.append('kind', kind);
   formData.append('student_name', metadata.studentName.trim());
   formData.append('classroom', metadata.classroom.trim());
@@ -221,7 +243,7 @@ export async function uploadBookingFileToDrive(
 
     const xhr = new XMLHttpRequest();
     let settled = false;
-    let lastKnownTotal = Math.max(1, file.size);
+    let lastKnownTotal = Math.max(1, fileBlob.size);
     let uploadCompletedNotified = false;
 
     const cleanup = () => {
@@ -255,6 +277,7 @@ export async function uploadBookingFileToDrive(
     xhr.open('POST', endpoint, true);
     xhr.timeout = options?.timeoutMs ?? UPLOAD_TIMEOUT_MS;
     xhr.responseType = 'text';
+    // Explicitly include required Supabase headers; never set Content-Type manually for FormData
     xhr.setRequestHeader('Authorization', `Bearer ${accessToken}`);
     xhr.setRequestHeader('apikey', SUPABASE_ANON_KEY);
 
@@ -293,23 +316,36 @@ export async function uploadBookingFileToDrive(
 
       if (xhr.status < 200 || xhr.status >= 300) {
         if (result?.error) {
-          fail(new Error(result.error));
+          fail(new Error(`อัปโหลดไม่สำเร็จ HTTP ${xhr.status}: ${result.error}`));
           return;
         }
         if (xhr.status === 413) {
-          fail(new Error('ขนาดไฟล์ต้องไม่เกิน 25 MB'));
+          fail(new Error('อัปโหลดไม่สำเร็จ HTTP 413: ขนาดไฟล์ต้องไม่เกิน 25 MB'));
           return;
         }
         if (xhr.status === 401) {
-          fail(new Error('เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่'));
+          fail(new Error('อัปโหลดไม่สำเร็จ HTTP 401: เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่'));
           return;
         }
-        fail(new Error(`อัปโหลดไฟล์ไม่สำเร็จ รหัสข้อผิดพลาด ${xhr.status}`));
+        const rawSnippet = rawText.replace(/\s+/g, ' ').trim().slice(0, 140);
+        fail(
+          new Error(
+            rawSnippet
+              ? `อัปโหลดไม่สำเร็จ HTTP ${xhr.status}: ${rawSnippet}`
+              : `อัปโหลดไม่สำเร็จ รหัส HTTP ${xhr.status}`
+          )
+        );
         return;
       }
 
       if (!result?.fileId || !result?.fileUrl) {
-        fail(new Error(result?.error ?? 'อัปโหลดไฟล์ไปยัง Google Drive ไม่สำเร็จ'));
+        fail(
+          new Error(
+            result?.error
+              ? `อัปโหลดไม่สำเร็จ: ${result.error}`
+              : 'อัปโหลดไม่สำเร็จ: ไม่ได้รับข้อมูลไฟล์จาก Google Drive'
+          )
+        );
         return;
       }
 
@@ -321,11 +357,16 @@ export async function uploadBookingFileToDrive(
     };
 
     xhr.onerror = () => {
-      fail(new Error('ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์อัปโหลดไฟล์ได้ กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองใหม่'));
+      fail(
+        new XhrNetworkUploadError(
+          `อัปโหลดไม่สำเร็จ: ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ สถานะ ${xhr.status} กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองใหม่`,
+          xhr.status
+        )
+      );
     };
 
     xhr.ontimeout = () => {
-      fail(new Error('หมดเวลาการอัปโหลดไฟล์ กรุณาลองใหม่อีกครั้ง'));
+      fail(new Error('อัปโหลดไม่สำเร็จ: หมดเวลาการเชื่อมต่อ กรุณาลองใหม่อีกครั้ง'));
     };
 
     xhr.onabort = () => {
@@ -334,10 +375,61 @@ export async function uploadBookingFileToDrive(
 
     try {
       xhr.send(formData);
-    } catch {
-      fail(new Error('ไม่สามารถเริ่มการอัปโหลดไฟล์ได้ กรุณาลองใหม่อีกครั้ง'));
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : '';
+      fail(
+        new Error(
+          detail
+            ? `อัปโหลดไม่สำเร็จ: ไม่สามารถเริ่มส่งไฟล์ได้ ${detail}`
+            : 'อัปโหลดไม่สำเร็จ: ไม่สามารถเริ่มส่งไฟล์ได้ กรุณาลองใหม่อีกครั้ง'
+        )
+      );
     }
   });
+}
+
+export async function uploadBookingFileToDrive(
+  file: File,
+  kind: 'model' | 'slicer',
+  metadata: DriveUploadMetadata,
+  options?: DriveUploadOptions
+): Promise<DriveUploadResult> {
+  if (file.size > MAX_UPLOAD_FILE_SIZE_BYTES) {
+    throw new Error('ขนาดไฟล์ต้องไม่เกิน 25 MB');
+  }
+
+  const accessToken = options?.accessToken?.trim() || (await getFreshUploadAccessToken());
+
+  try {
+    return await executeUploadXhr(file, file.name, kind, metadata, accessToken, options);
+  } catch (err) {
+    // Android Chromium/WebView often aborts direct FormData(File) uploads from content:// URIs
+    // with net::ERR_UPLOAD_FILE_CHANGED (xhr.onerror, status=0) immediately after OPTIONS preflight.
+    // Retry once using an in-memory Blob copy (bounded to <= 25 MB) so the POST body streams cleanly.
+    if (
+      err instanceof XhrNetworkUploadError &&
+      err.status === 0 &&
+      !options?.signal?.aborted &&
+      typeof file.arrayBuffer === 'function'
+    ) {
+      let safeBlob: Blob;
+      try {
+        const buffer = await file.arrayBuffer();
+        safeBlob = new Blob([buffer], { type: file.type || 'application/octet-stream' });
+      } catch (readErr) {
+        const reason = readErr instanceof Error ? readErr.name : '';
+        throw new Error(
+          reason
+            ? `อัปโหลดไม่สำเร็จ: ไม่สามารถอ่านไฟล์จากอุปกรณ์ได้ ${reason} กรุณาเลือกไฟล์ใหม่อีกครั้ง`
+            : 'อัปโหลดไม่สำเร็จ: ไม่สามารถอ่านไฟล์จากอุปกรณ์ได้ กรุณาเลือกไฟล์ใหม่อีกครั้ง'
+        );
+      }
+
+      return executeUploadXhr(safeBlob, file.name, kind, metadata, accessToken, options);
+    }
+
+    throw err;
+  }
 }
 
 /**

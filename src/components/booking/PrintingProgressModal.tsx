@@ -1,5 +1,6 @@
-import { useEffect, useId } from 'react';
+import { useEffect, useId, type MouseEvent } from 'react';
 import { createPortal } from 'react-dom';
+import { AlertTriangleIcon } from '../icons/SvgIcons';
 
 export interface PrintingProgressModalProps {
   isOpen: boolean;
@@ -7,6 +8,8 @@ export interface PrintingProgressModalProps {
   statusText: string;
   transferDetail?: string;
   projectTitle?: string;
+  errorMessage?: string | null;
+  onCloseError?: () => void;
 }
 
 interface ProgressStep {
@@ -32,10 +35,13 @@ export function PrintingProgressModal({
   statusText,
   transferDetail,
   projectTitle,
+  errorMessage,
+  onCloseError,
 }: PrintingProgressModalProps) {
   const uid = useId().replace(/:/g, '');
   const titleId = `printing-progress-title-${uid}`;
   const statusId = `printing-progress-status-${uid}`;
+  const hasError = Boolean(errorMessage);
 
   // Lock page scrolling while upload/submission modal is active
   useEffect(() => {
@@ -47,18 +53,39 @@ export function PrintingProgressModal({
     };
   }, [isOpen]);
 
+  // Allow Esc dismissal only when displaying an error state
+  useEffect(() => {
+    if (!isOpen || !hasError || !onCloseError) return;
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onCloseError?.();
+      }
+    }
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isOpen, hasError, onCloseError]);
+
   if (!isOpen || typeof document === 'undefined') {
     return null;
   }
 
+  function handleBackdropClick(event: MouseEvent<HTMLDivElement>) {
+    if (event.target === event.currentTarget && hasError && onCloseError) {
+      onCloseError();
+    }
+  }
+
   const clamped = Math.max(0, Math.min(100, Number.isFinite(progress) ? progress : 0));
-  const isComplete = clamped >= 100;
+  const isComplete = !hasError && clamped >= 100;
   const roundedPercent = isComplete ? 100 : Math.min(99, Math.round(clamped));
 
   const fillWidth = (clamped / 100) * TRACK_WIDTH;
   const fillRadius = Math.min(7.5, fillWidth / 2);
   const nozzleX = TRACK_START_X + fillWidth;
-  const nozzleLiftY = isComplete ? -4 : 0;
+  const nozzleLiftY = isComplete || hasError ? -4 : 0;
 
   const completedStepsCount = PROGRESS_STEPS.filter((step) =>
     step.id === 'done' ? isComplete : clamped >= step.doneAt
@@ -71,25 +98,42 @@ export function PrintingProgressModal({
       aria-modal="true"
       aria-labelledby={titleId}
       aria-describedby={statusId}
+      onClick={handleBackdropClick}
       className="animate-backdrop-fade fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-md"
     >
-      <div className="lab-card animate-modal-pop w-full max-w-md space-y-5 rounded-3xl border border-blue-200/85 p-5 shadow-2xl sm:p-7">
+      <div
+        className={`lab-card animate-modal-pop max-h-[92dvh] w-full max-w-md space-y-5 overflow-y-auto rounded-3xl p-5 shadow-2xl sm:p-7 ${
+          hasError ? 'border border-rose-200/90' : 'border border-blue-200/85'
+        }`}
+      >
         {/* Header: live badge + tabular percentage */}
         <div className="flex items-start justify-between gap-4">
           <div className="min-w-0 flex-1 space-y-1">
             <div
               className={`inline-flex items-center gap-2 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${
-                isComplete
-                  ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                  : 'border-blue-200/90 bg-blue-50/90 text-blue-700'
+                hasError
+                  ? 'border-rose-200 bg-rose-50 text-rose-700'
+                  : isComplete
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                    : 'border-blue-200/90 bg-blue-50/90 text-blue-700'
               }`}
             >
               <span
                 className={`h-2 w-2 rounded-full ${
-                  isComplete ? 'bg-emerald-500' : 'animate-pulse bg-blue-500'
+                  hasError
+                    ? 'bg-rose-500'
+                    : isComplete
+                      ? 'bg-emerald-500'
+                      : 'animate-pulse bg-blue-500'
                 }`}
               />
-              <span>{isComplete ? 'ดำเนินการเสร็จสิ้น' : 'กำลังส่งคำขอจองคิว'}</span>
+              <span>
+                {hasError
+                  ? 'ส่งคำขอจองไม่สำเร็จ'
+                  : isComplete
+                    ? 'ดำเนินการเสร็จสิ้น'
+                    : 'กำลังส่งคำขอจองคิว'}
+              </span>
             </div>
 
             <h3
@@ -103,7 +147,11 @@ export function PrintingProgressModal({
           <div className="shrink-0 text-right">
             <p
               className={`font-display-tight num-tabular text-3xl font-extrabold leading-none tracking-tight sm:text-4xl ${
-                isComplete ? 'text-emerald-600' : 'text-blue-600'
+                hasError
+                  ? 'text-rose-600'
+                  : isComplete
+                    ? 'text-emerald-600'
+                    : 'text-blue-600'
               }`}
             >
               {roundedPercent}%
@@ -269,7 +317,7 @@ export function PrintingProgressModal({
                 <line x1={TRACK_START_X + 6} y1="87.8" x2={TRACK_START_X + TRACK_WIDTH - 6} y2="87.8" stroke="#FFFFFF" strokeOpacity="0.55" strokeWidth="1.2" strokeLinecap="round" />
 
                 {/* Sweeping sheen while actively printing */}
-                {!isComplete && (
+                {!isComplete && !hasError && (
                   <rect
                     x={TRACK_START_X}
                     y={85}
@@ -322,8 +370,8 @@ export function PrintingProgressModal({
                 cx="0"
                 cy="52.5"
                 r="2.4"
-                fill={isComplete ? '#10B981' : '#2563EB'}
-                className={isComplete ? '' : 'anim-extrude-glow'}
+                fill={hasError ? '#E11D48' : isComplete ? '#10B981' : '#2563EB'}
+                className={isComplete || hasError ? '' : 'anim-extrude-glow'}
               />
 
               {/* Heater block */}
@@ -332,10 +380,10 @@ export function PrintingProgressModal({
 
               {/* Precision tapered nozzle tip */}
               <path d="M -5.5 68.5 L 5.5 68.5 L 2.2 82.5 L -2.2 82.5 Z" fill={`url(#nozzle-${uid})`} />
-              <path d="M -2.2 82.5 L 2.2 82.5 L 0 85.8 Z" fill={isComplete ? '#10B981' : '#38BDF8'} />
+              <path d="M -2.2 82.5 L 2.2 82.5 L 0 85.8 Z" fill={hasError ? '#F43F5E' : isComplete ? '#10B981' : '#38BDF8'} />
 
               {/* Active glowing extrusion tip + upward build-layer lines */}
-              {!isComplete && (
+              {!isComplete && !hasError && (
                 <>
                   <circle
                     cx="0"
@@ -374,86 +422,117 @@ export function PrintingProgressModal({
           </svg>
         </div>
 
-        {/* Live Thai status text + optional byte transfer counter */}
-        <div id={statusId} aria-live="polite" className="space-y-1 text-center">
-          <p className="text-sm font-semibold text-slate-800">{statusText}</p>
-          {transferDetail ? (
-            <p className="num-tabular text-xs font-medium text-blue-600">{transferDetail}</p>
-          ) : (
-            <p className="text-xs text-slate-500">
-              {isComplete
-                ? 'พร้อมแสดงรหัสยืนยันรับชิ้นงานแล้ว'
-                : 'กรุณาอย่าปิดหน้านี้ระหว่างดำเนินการ'}
+        {/* Error feedback state OR live Thai status text */}
+        {hasError ? (
+          <div id={statusId} role="alert" className="space-y-4">
+            <div className="flex items-start gap-3 rounded-2xl border border-rose-200 bg-rose-50/95 p-3.5 text-left">
+              <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-white text-rose-600 shadow-xs">
+                <AlertTriangleIcon className="h-4 w-4" />
+              </div>
+              <div className="min-w-0 flex-1 space-y-1">
+                <p className="text-xs font-bold text-rose-800">ไม่สามารถดำเนินการต่อได้</p>
+                <p className="break-words text-xs leading-relaxed font-medium text-rose-700">
+                  {errorMessage}
+                </p>
+              </div>
+            </div>
+
+            <p className="text-center text-xs text-slate-500">
+              ข้อมูลที่กรอกไว้ทั้งหมดยังอยู่ครบ สามารถปิดหน้าต่างนี้แล้วลองส่งใหม่ได้ทันที
             </p>
-          )}
-        </div>
 
-        {/* 4-Stage Step Indicator */}
-        <div className="relative pt-1">
-          <div
-            aria-hidden="true"
-            className="absolute left-[12.5%] right-[12.5%] top-[15px] h-0.5 rounded-full bg-slate-200"
-          >
-            <div
-              className={`h-full rounded-full transition-all duration-300 ${
-                isComplete ? 'bg-emerald-500' : 'bg-blue-500'
-              }`}
-              style={{ width: `${connectorRatio * 100}%` }}
-            />
+            <button
+              type="button"
+              onClick={onCloseError}
+              className="lab-btn-primary inline-flex min-h-[46px] w-full items-center justify-center rounded-xl px-5 py-2.5 text-sm font-semibold"
+            >
+              ปิดและลองใหม่
+            </button>
           </div>
+        ) : (
+          <>
+            {/* Live Thai status text + optional byte transfer counter */}
+            <div id={statusId} aria-live="polite" className="space-y-1 text-center">
+              <p className="text-sm font-semibold text-slate-800">{statusText}</p>
+              {transferDetail ? (
+                <p className="num-tabular text-xs font-medium text-blue-600">{transferDetail}</p>
+              ) : (
+                <p className="text-xs text-slate-500">
+                  {isComplete
+                    ? 'พร้อมแสดงรหัสยืนยันรับชิ้นงานแล้ว'
+                    : 'กรุณาอย่าปิดหน้านี้ระหว่างดำเนินการ'}
+                </p>
+              )}
+            </div>
 
-          <ol className="relative grid grid-cols-4 gap-1">
-            {PROGRESS_STEPS.map((step, index) => {
-              const stepDone = step.id === 'done' ? isComplete : clamped >= step.doneAt;
-              const stepActive =
-                !stepDone && clamped >= step.minProgress && clamped < step.doneAt;
+            {/* 4-Stage Step Indicator */}
+            <div className="relative pt-1">
+              <div
+                aria-hidden="true"
+                className="absolute left-[12.5%] right-[12.5%] top-[15px] h-0.5 rounded-full bg-slate-200"
+              >
+                <div
+                  className={`h-full rounded-full transition-all duration-300 ${
+                    isComplete ? 'bg-emerald-500' : 'bg-blue-500'
+                  }`}
+                  style={{ width: `${connectorRatio * 100}%` }}
+                />
+              </div>
 
-              return (
-                <li key={step.id} className="flex flex-col items-center gap-1.5 text-center">
-                  <span
-                    className={`flex h-6 w-6 items-center justify-center rounded-full border text-[11px] font-bold transition-colors ${
-                      stepDone
-                        ? 'border-emerald-500 bg-emerald-500 text-white shadow-xs'
-                        : stepActive
-                          ? 'border-blue-600 bg-blue-600 text-white ring-4 ring-blue-100'
-                          : 'border-slate-200 bg-white text-slate-400'
-                    }`}
-                  >
-                    {stepDone ? (
-                      <svg
-                        viewBox="0 0 16 16"
-                        fill="none"
-                        className="h-3.5 w-3.5"
-                        aria-hidden="true"
+              <ol className="relative grid grid-cols-4 gap-1">
+                {PROGRESS_STEPS.map((step, index) => {
+                  const stepDone = step.id === 'done' ? isComplete : clamped >= step.doneAt;
+                  const stepActive =
+                    !stepDone && clamped >= step.minProgress && clamped < step.doneAt;
+
+                  return (
+                    <li key={step.id} className="flex flex-col items-center gap-1.5 text-center">
+                      <span
+                        className={`flex h-6 w-6 items-center justify-center rounded-full border text-[11px] font-bold transition-colors ${
+                          stepDone
+                            ? 'border-emerald-500 bg-emerald-500 text-white shadow-xs'
+                            : stepActive
+                              ? 'border-blue-600 bg-blue-600 text-white ring-4 ring-blue-100'
+                              : 'border-slate-200 bg-white text-slate-400'
+                        }`}
                       >
-                        <path
-                          d="M3.5 8.5L6.5 11.5L12.5 5"
-                          stroke="currentColor"
-                          strokeWidth="2.2"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                        />
-                      </svg>
-                    ) : (
-                      <span className="num-tabular">{index + 1}</span>
-                    )}
-                  </span>
-                  <span
-                    className={`text-[11px] font-semibold leading-tight ${
-                      stepDone
-                        ? 'text-emerald-700'
-                        : stepActive
-                          ? 'text-blue-700'
-                          : 'text-slate-400'
-                    }`}
-                  >
-                    {step.label}
-                  </span>
-                </li>
-              );
-            })}
-          </ol>
-        </div>
+                        {stepDone ? (
+                          <svg
+                            viewBox="0 0 16 16"
+                            fill="none"
+                            className="h-3.5 w-3.5"
+                            aria-hidden="true"
+                          >
+                            <path
+                              d="M3.5 8.5L6.5 11.5L12.5 5"
+                              stroke="currentColor"
+                              strokeWidth="2.2"
+                              strokeLinecap="round"
+                              strokeLinejoin="round"
+                            />
+                          </svg>
+                        ) : (
+                          <span className="num-tabular">{index + 1}</span>
+                        )}
+                      </span>
+                      <span
+                        className={`text-[11px] font-semibold leading-tight ${
+                          stepDone
+                            ? 'text-emerald-700'
+                            : stepActive
+                              ? 'text-blue-700'
+                              : 'text-slate-400'
+                        }`}
+                      >
+                        {step.label}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ol>
+            </div>
+          </>
+        )}
       </div>
     </div>,
     document.body

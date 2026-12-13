@@ -222,6 +222,8 @@ describe('uploadBookingFileToDrive via XMLHttpRequest', () => {
     expect(capturedUrl).toMatch(/\/functions\/v1\/upload-to-drive$/);
     expect(capturedHeaders.Authorization).toBe('Bearer test-jwt-token');
     expect(capturedHeaders.apikey).toBeTruthy();
+    expect(capturedHeaders['Content-Type']).toBeUndefined();
+    expect(capturedHeaders['content-type']).toBeUndefined();
     expect(progressEvents).toEqual([50, 100, 100]);
     expect(uploadDoneCalled).toBe(true);
     expect(result).toEqual({
@@ -231,7 +233,96 @@ describe('uploadBookingFileToDrive via XMLHttpRequest', () => {
     });
   });
 
-  it('rejects cleanly with Thai message on XHR timeout', async () => {
+  it('automatically retries with an in-memory Blob when direct File XHR hits status 0 on Android', async () => {
+    let attempts = 0;
+
+    class AndroidContentUriFallbackXHR {
+      status = 0;
+      responseText = '';
+      responseType = '';
+      timeout = 0;
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      ontimeout: (() => void) | null = null;
+      onabort: (() => void) | null = null;
+      upload: {
+        onprogress: ((e: ProgressEvent) => void) | null;
+        onload: (() => void) | null;
+      } = {
+        onprogress: null,
+        onload: null,
+      };
+      open() {}
+      setRequestHeader() {}
+      abort() {}
+      send() {
+        attempts += 1;
+        if (attempts === 1) {
+          this.status = 0;
+          this.onerror?.();
+          return;
+        }
+        this.status = 200;
+        this.responseText = JSON.stringify({
+          fileId: 'drive-fallback-999',
+          fileUrl: 'https://drive.google.com/file/d/drive-fallback-999/view',
+        });
+        this.upload.onload?.();
+        this.onload?.();
+      }
+    }
+
+    globalThis.XMLHttpRequest = AndroidContentUriFallbackXHR as unknown as typeof XMLHttpRequest;
+
+    const stlFile = new File(['solid test\nendsolid test'], 'android_part.stl', {
+      type: 'application/octet-stream',
+    });
+    const result = await uploadBookingFileToDrive(
+      stlFile,
+      'model',
+      { studentName: 'สมชาย', classroom: 'ม.5/1', projectTitle: 'ชิ้นงานมือถือ' },
+      { accessToken: 'test-jwt-token' }
+    );
+
+    expect(attempts).toBe(2);
+    expect(result.fileId).toBe('drive-fallback-999');
+  });
+
+  it('includes HTTP status code and server error message on non-2xx responses', async () => {
+    class ServerErrorXHR {
+      status = 502;
+      responseText = JSON.stringify({ error: 'อัปโหลดไฟล์ไปยัง Google Drive ไม่สำเร็จ' });
+      responseType = '';
+      timeout = 0;
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      ontimeout: (() => void) | null = null;
+      onabort: (() => void) | null = null;
+      upload = { onprogress: null, onload: null };
+      open() {}
+      setRequestHeader() {}
+      abort() {}
+      send() {
+        this.onload?.();
+      }
+    }
+
+    globalThis.XMLHttpRequest = ServerErrorXHR as unknown as typeof XMLHttpRequest;
+
+    const stlFile = makeMockFile('part.stl', 2048);
+    await expect(
+      uploadBookingFileToDrive(
+        stlFile,
+        'model',
+        { studentName: 'สมชาย', classroom: 'ม.5/1', projectTitle: 'ทดสอบ' },
+        { accessToken: 'test-jwt-token' }
+      )
+    ).rejects.toThrow('อัปโหลดไม่สำเร็จ HTTP 502: อัปโหลดไฟล์ไปยัง Google Drive ไม่สำเร็จ');
+  });
+
+  it('sets 120s timeout and rejects cleanly with Thai message on XHR timeout', async () => {
+    let seenTimeout = 0;
+
     class TimeoutXHR {
       status = 0;
       responseText = '';
@@ -246,6 +337,7 @@ describe('uploadBookingFileToDrive via XMLHttpRequest', () => {
       setRequestHeader() {}
       abort() {}
       send() {
+        seenTimeout = this.timeout;
         this.ontimeout?.();
       }
     }
@@ -260,6 +352,7 @@ describe('uploadBookingFileToDrive via XMLHttpRequest', () => {
         { studentName: 'สมชาย', classroom: 'ม.5/1', projectTitle: 'ชิ้นงานใหญ่' },
         { accessToken: 'test-jwt-token' }
       )
-    ).rejects.toThrow('หมดเวลาการอัปโหลดไฟล์ กรุณาลองใหม่อีกครั้ง');
+    ).rejects.toThrow('อัปโหลดไม่สำเร็จ: หมดเวลาการเชื่อมต่อ กรุณาลองใหม่อีกครั้ง');
+    expect(seenTimeout).toBe(120_000);
   });
 });
