@@ -100,7 +100,7 @@ Deno.serve(async (req: Request) => {
   const { data: booking, error: fetchErr } = await supabase
     .from('bookings')
     .select(
-      'id, user_id, student_email, student_name, student_class, project_title, option, print_mode, requested_date, requested_start_time, requested_end_time, pickup_code'
+      'id, user_id, student_email, student_name, student_class, project_title, option, print_mode, requested_date, requested_start_time, requested_end_time, estimated_minutes, filament_type, filament_color, assigned_teacher_email, assigned_teacher_name, drive_files, drive_file_url, slicer_drive_url, pickup_code'
     )
     .eq('id', bookingId)
     .maybeSingle();
@@ -126,11 +126,20 @@ Deno.serve(async (req: Request) => {
     return jsonResponse({ error: 'ไม่พบรหัสยืนยันรับชิ้นงาน' }, 400);
   }
 
-  const optionLabel = booking.option === 'A' ? 'แบบ A มีภาพ Slicer' : 'แบบ B ส่งเฉพาะ .stl';
+  const optionLabel = booking.option === 'A' ? 'ทราบเวลาพิมพ์' : 'ประเมินเวลาพิมพ์';
   const isTeacherPrint = booking.option === 'B' && booking.print_mode === 'teacher';
   const printModeLabel = isTeacherPrint
-    ? 'ให้ครูพิมพ์ให้ • ไม่การันตีตามวันเวลาที่กำหนด'
+    ? 'ให้ครูพิมพ์ให้ • ไม่รับรองเวลาเสร็จตามกำหนด'
     : 'มาพิมพ์ด้วยตนเองตามวันเวลาที่จอง';
+  const teacherDisplay =
+    booking.assigned_teacher_name?.trim() ||
+    booking.assigned_teacher_email?.trim() ||
+    'ไม่ได้ระบุ';
+  const filamentDisplay = booking.filament_type?.trim()
+    ? booking.filament_color?.trim()
+      ? `${booking.filament_type.trim()} • สี${booking.filament_color.trim()}`
+      : booking.filament_type.trim()
+    : 'ไม่ระบุ';
   const requestedDateLabel = formatThaiDate(booking.requested_date);
   const startHHMM = formatShortTime(booking.requested_start_time);
   const endHHMM = formatShortTime(booking.requested_end_time);
@@ -143,17 +152,19 @@ Deno.serve(async (req: Request) => {
   const textBody = [
     `สวัสดี ${booking.student_name}`,
     '',
-    'ระบบ Votech 3D ได้รับคำขอจองคิวพิมพ์ 3 มิติของคุณเรียบร้อยแล้ว',
+    'ระบบ Votech 3D ได้รับคำขอจองคิวพิมพ์ 3 มิติของท่านเรียบร้อยแล้ว',
     `ชื่อชิ้นงาน: ${booking.project_title}`,
     `ชั้น / ห้อง: ${booking.student_class}`,
     `รูปแบบการจอง: ${optionLabel}`,
     `การดำเนินการพิมพ์: ${printModeLabel}`,
+    `เส้นพลาสติก: ${filamentDisplay}`,
+    `ครูผู้รับผิดชอบ: ${teacherDisplay}`,
     `วันและช่วงเวลาที่จอง: ${requestedSlotLabel}`,
     '',
-    `รหัสยืนยันรับชิ้นงานของคุณ: ${booking.pickup_code}`,
+    `รหัสยืนยันรับชิ้นงานของท่าน: ${booking.pickup_code}`,
     isTeacherPrint
-      ? 'หมายเหตุ: กรณีให้ครูพิมพ์ให้ จะไม่การันตีว่าจะได้รับชิ้นงานตรงตามวันเวลาที่กำหนด กรุณาเก็บรหัสนี้ไว้เพื่อแสดงต่อครูเมื่อมารับชิ้นงาน'
-      : 'กรุณามาใช้งานเครื่องพิมพ์ด้วยตนเองตามวันเวลาที่ได้รับการอนุมัติ และเก็บรหัสนี้ไว้แสดงต่อครูผู้ดูแลเมื่อปิดงานรับชิ้นงาน',
+      ? 'หมายเหตุ: กรณีให้ครูพิมพ์ให้ ระบบไม่สามารถรับรองว่าจะได้รับชิ้นงานตรงตามวันและเวลาที่กำหนด กรุณาเก็บรหัสนี้ไว้เพื่อแสดงต่อครูผู้ดูแลเมื่อมารับชิ้นงาน'
+      : 'กรุณามาใช้งานเครื่องพิมพ์ด้วยตนเองตามวันและเวลาที่ได้รับการอนุมัติ และเก็บรหัสนี้ไว้แสดงต่อครูผู้ดูแลเมื่อปิดงานรับชิ้นงาน',
     '',
     'Votech 3D',
   ].join('\n');
@@ -162,7 +173,7 @@ Deno.serve(async (req: Request) => {
     <div style="font-family: 'Google Sans', 'Noto Sans Thai', Arial, sans-serif; max-width: 520px; margin: 0 auto; padding: 24px; background: #f8fafc; border-radius: 16px; color: #0f172a;">
       <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px; padding: 24px;">
         <h2 style="margin: 0 0 8px; font-size: 20px; color: #1d4ed8;">Votech 3D</h2>
-        <p style="margin: 0 0 16px; font-size: 14px; color: #334155;">สวัสดี <strong>${escapeHtml(booking.student_name)}</strong> ระบบได้รับคำขอจองคิวพิมพ์ 3 มิติของคุณเรียบร้อยแล้ว</p>
+        <p style="margin: 0 0 16px; font-size: 14px; color: #334155;">สวัสดี <strong>${escapeHtml(booking.student_name)}</strong> ระบบได้รับคำขอจองคิวพิมพ์ 3 มิติของท่านเรียบร้อยแล้ว</p>
         <div style="background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 12px; padding: 16px; text-align: center; margin: 16px 0;">
           <div style="font-size: 12px; color: #1e40af; font-weight: 600;">รหัสยืนยันรับชิ้นงาน</div>
           <div style="font-size: 30px; font-weight: 800; letter-spacing: 0.16em; color: #1d4ed8; margin-top: 6px;">${escapeHtml(booking.pickup_code)}</div>
@@ -172,16 +183,39 @@ Deno.serve(async (req: Request) => {
           <tr><td style="padding: 5px 0; color: #64748b;">ชั้น / ห้อง</td><td style="padding: 5px 0; font-weight: 600;">${escapeHtml(booking.student_class)}</td></tr>
           <tr><td style="padding: 5px 0; color: #64748b;">รูปแบบการจอง</td><td style="padding: 5px 0; font-weight: 600;">${escapeHtml(optionLabel)}</td></tr>
           <tr><td style="padding: 5px 0; color: #64748b;">การดำเนินการพิมพ์</td><td style="padding: 5px 0; font-weight: 600;">${escapeHtml(printModeLabel)}</td></tr>
+          <tr><td style="padding: 5px 0; color: #64748b;">เส้นพลาสติก</td><td style="padding: 5px 0; font-weight: 600;">${escapeHtml(filamentDisplay)}</td></tr>
+          <tr><td style="padding: 5px 0; color: #64748b;">ครูผู้รับผิดชอบ</td><td style="padding: 5px 0; font-weight: 600;">${escapeHtml(teacherDisplay)}</td></tr>
           <tr><td style="padding: 5px 0; color: #64748b;">วันและช่วงเวลาที่จอง</td><td style="padding: 5px 0; font-weight: 600;">${escapeHtml(requestedSlotLabel)}</td></tr>
         </table>
         <p style="margin: 16px 0 0; font-size: 12px; color: #64748b;">${
           isTeacherPrint
-            ? 'กรณีให้ครูพิมพ์ให้ จะไม่การันตีว่าจะได้รับชิ้นงานตรงตามวันเวลาที่กำหนด กรุณาเก็บรหัสนี้ไว้แสดงต่อครูผู้ดูแลเมื่อมารับชิ้นงาน'
-            : 'กรุณามาใช้งานเครื่องพิมพ์ด้วยตนเองตามวันเวลาที่ได้รับการอนุมัติ และเก็บรหัสนี้ไว้แสดงต่อครูผู้ดูแลเมื่อปิดงานรับชิ้นงาน'
+            ? 'กรณีให้ครูพิมพ์ให้ ระบบไม่สามารถรับรองว่าจะได้รับชิ้นงานตรงตามวันและเวลาที่กำหนด กรุณาเก็บรหัสนี้ไว้แสดงต่อครูผู้ดูแลเมื่อมารับชิ้นงาน'
+            : 'กรุณามาใช้งานเครื่องพิมพ์ด้วยตนเองตามวันและเวลาที่ได้รับการอนุมัติ และเก็บรหัสนี้ไว้แสดงต่อครูผู้ดูแลเมื่อปิดงานรับชิ้นงาน'
         }</p>
       </div>
     </div>
   `.trim();
+
+  const appBaseUrl = (Deno.env.get('APP_BASE_URL')?.trim() || '').replace(/\/+$/, '');
+  const adminPortalUrl = appBaseUrl ? `${appBaseUrl}/admin` : '/admin';
+
+  const fileEntries: Array<{ fileName: string; fileUrl: string }> = Array.isArray(booking.drive_files)
+    ? (booking.drive_files as Array<{ fileName?: string; fileUrl?: string }>)
+        .filter((f) => typeof f?.fileUrl === 'string' && f.fileUrl.trim())
+        .map((f, i) => ({
+          fileName: f.fileName?.trim() || `ไฟล์ที่ ${i + 1}`,
+          fileUrl: f.fileUrl!.trim(),
+        }))
+    : [];
+
+  if (fileEntries.length === 0) {
+    if (booking.slicer_drive_url) {
+      fileEntries.push({ fileName: 'ภาพ Slicer', fileUrl: booking.slicer_drive_url });
+    }
+    if (booking.drive_file_url) {
+      fileEntries.push({ fileName: 'ไฟล์โมเดล', fileUrl: booking.drive_file_url });
+    }
+  }
 
   try {
     const gasRes = await fetch(appsScriptUrl, {
@@ -215,7 +249,89 @@ Deno.serve(async (req: Request) => {
       return jsonResponse({ error: 'ส่งอีเมลยืนยันการจองไม่สำเร็จ' }, 502);
     }
 
-    return jsonResponse({ ok: true, to: booking.student_email, pickupCode: booking.pickup_code }, 200);
+    let teacherEmailSent = false;
+    const teacherEmail = booking.assigned_teacher_email?.trim().toLowerCase() ?? '';
+    if (teacherEmail && teacherEmail.endsWith('@psuwit.ac.th')) {
+      const teacherSubject = `Votech 3D แจ้งเตือนคิวใหม่ถึงผู้รับผิดชอบ: ${booking.project_title}`;
+      const teacherText = [
+        `ผู้รับผิดชอบ: ${teacherDisplay}`,
+        '',
+        'มีคำขอจองคิวพิมพ์ 3 มิติใหม่ที่ระบุท่านเป็นผู้รับผิดชอบ',
+        `ชิ้นงาน: ${booking.project_title}`,
+        `ผู้จอง: ${booking.student_name} • ${booking.student_class} (${booking.student_email})`,
+        `รูปแบบ: ${optionLabel}${booking.estimated_minutes ? ` • ${booking.estimated_minutes} นาที` : ''}`,
+        `การดำเนินการพิมพ์: ${printModeLabel}`,
+        `เส้นพลาสติก: ${filamentDisplay}`,
+        `วันและช่วงเวลาที่ขอจอง: ${requestedSlotLabel}`,
+        ...fileEntries.map((f, idx) => `ไฟล์ ${idx + 1} (${f.fileName}): ${f.fileUrl}`),
+        '',
+        `ตรวจสอบและดำเนินการอนุมัติ: ${adminPortalUrl}`,
+      ].join('\n');
+
+      const teacherFilesHtml = fileEntries
+        .map(
+          (f) =>
+            `<li style="margin: 4px 0;"><a href="${escapeHtml(f.fileUrl)}" target="_blank" rel="noopener noreferrer" style="color: #2563eb;">${escapeHtml(f.fileName)}</a></li>`
+        )
+        .join('');
+
+      const teacherHtml = `
+        <div style="font-family: 'Google Sans', 'Noto Sans Thai', Arial, sans-serif; max-width: 540px; margin: 0 auto; padding: 24px; background: #f8fafc; border-radius: 16px; color: #0f172a;">
+          <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px; padding: 24px;">
+            <p style="margin: 0 0 6px; font-size: 13px; font-weight: 700; color: #1d4ed8;">ผู้รับผิดชอบ: ${escapeHtml(teacherDisplay)}</p>
+            <h2 style="margin: 0 0 14px; font-size: 19px; color: #0f172a;">คำขอจองคิวพิมพ์ 3 มิติใหม่</h2>
+            <table style="width: 100%; font-size: 13px; color: #334155; border-collapse: collapse;">
+              <tr><td style="padding: 5px 0; color: #64748b;">ชื่อชิ้นงาน</td><td style="padding: 5px 0; font-weight: 600;">${escapeHtml(booking.project_title)}</td></tr>
+              <tr><td style="padding: 5px 0; color: #64748b;">ผู้จอง</td><td style="padding: 5px 0; font-weight: 600;">${escapeHtml(booking.student_name)} • ${escapeHtml(booking.student_class)}</td></tr>
+              <tr><td style="padding: 5px 0; color: #64748b;">อีเมลผู้จอง</td><td style="padding: 5px 0;">${escapeHtml(booking.student_email)}</td></tr>
+              <tr><td style="padding: 5px 0; color: #64748b;">รูปแบบ</td><td style="padding: 5px 0; font-weight: 600;">${escapeHtml(optionLabel)}${booking.estimated_minutes ? ` • ${booking.estimated_minutes} นาที` : ''}</td></tr>
+              <tr><td style="padding: 5px 0; color: #64748b;">การดำเนินการพิมพ์</td><td style="padding: 5px 0; font-weight: 600;">${escapeHtml(printModeLabel)}</td></tr>
+              <tr><td style="padding: 5px 0; color: #64748b;">เส้นพลาสติก</td><td style="padding: 5px 0; font-weight: 600;">${escapeHtml(filamentDisplay)}</td></tr>
+              <tr><td style="padding: 5px 0; color: #64748b;">วันและช่วงเวลา</td><td style="padding: 5px 0; font-weight: 600;">${escapeHtml(requestedSlotLabel)}</td></tr>
+            </table>
+            ${
+              teacherFilesHtml
+                ? `<div style="margin-top: 14px;"><div style="font-size: 12px; font-weight: 700; color: #475569;">ไฟล์แนบ Google Drive:</div><ul style="margin: 6px 0 0; padding-left: 18px; font-size: 13px;">${teacherFilesHtml}</ul></div>`
+                : ''
+            }
+            <div style="margin-top: 18px;">
+              <a href="${escapeHtml(adminPortalUrl)}" target="_blank" rel="noopener noreferrer" style="display: inline-block; background: #2563eb; color: #ffffff; text-decoration: none; font-weight: 600; font-size: 13px; padding: 10px 18px; border-radius: 10px;">เปิดหน้าผู้ดูแลระบบเพื่อตรวจสอบ</a>
+            </div>
+          </div>
+        </div>
+      `.trim();
+
+      try {
+        const teacherRes = await fetch(appsScriptUrl, {
+          method: 'POST',
+          redirect: 'follow',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'sendEmail',
+            secret: appsScriptSecret,
+            to: teacherEmail,
+            subject: teacherSubject,
+            textBody: teacherText,
+            htmlBody: teacherHtml,
+          }),
+        });
+        const teacherRaw = await teacherRes.text();
+        const teacherParsed = JSON.parse(teacherRaw) as { ok?: boolean } | null;
+        teacherEmailSent = Boolean(teacherRes.ok && teacherParsed?.ok);
+      } catch {
+        teacherEmailSent = false;
+      }
+    }
+
+    return jsonResponse(
+      {
+        ok: true,
+        to: booking.student_email,
+        pickupCode: booking.pickup_code,
+        teacherEmailSent,
+      },
+      200
+    );
   } catch (err) {
     console.error('[send-booking-email] Unexpected error', {
       bookingId,

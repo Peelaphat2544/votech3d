@@ -4,7 +4,13 @@ import { supabase } from '../lib/supabase';
 import { deleteBookingDriveFiles } from '../lib/storage';
 import { useAuth } from '../hooks/useAuth';
 import { usePrinters } from '../hooks/usePrinters';
-import type { AcademicTerm, Booking, PrinterStatus, UserRoleRecord } from '../types/database';
+import type {
+  AcademicTerm,
+  Booking,
+  PrinterStatus,
+  UsageLog,
+  UserRoleRecord,
+} from '../types/database';
 import { PendingQueuePanel } from '../components/admin/PendingQueuePanel';
 import { ActivePrintsPanel } from '../components/admin/ActivePrintsPanel';
 import { TermManagerPanel } from '../components/admin/TermManagerPanel';
@@ -44,6 +50,7 @@ export function AdminPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [tab, setTab] = useState<AdminTab>(() => parseAdminTabParam(searchParams.get('tab')));
   const [bookings, setBookings] = useState<Booking[]>([]);
+  const [usageLogs, setUsageLogs] = useState<UsageLog[]>([]);
   const [terms, setTerms] = useState<AcademicTerm[]>([]);
   const [adminMembers, setAdminMembers] = useState<UserRoleRecord[]>([]);
   const [notice, setNotice] = useState<{ type: 'success' | 'warning'; text: string } | null>(null);
@@ -70,7 +77,7 @@ export function AdminPage() {
   }
 
   async function fetchAdminData() {
-    const [{ data: bData }, { data: tData }, { data: mData }] = await Promise.all([
+    const [{ data: bData }, { data: tData }, { data: mData }, { data: logData }] = await Promise.all([
       supabase.from('bookings').select('*').order('created_at', { ascending: false }),
       supabase.from('academic_terms').select('*').order('start_date', { ascending: false }),
       supabase
@@ -78,10 +85,12 @@ export function AdminPage() {
         .select('*')
         .in('role', ['owner', 'admin'])
         .order('created_at', { ascending: true }),
+      supabase.from('usage_logs').select('*').order('created_at', { ascending: false }),
     ]);
     setBookings((bData as Booking[]) ?? []);
     setTerms((tData as AcademicTerm[]) ?? []);
     setAdminMembers((mData as UserRoleRecord[]) ?? []);
+    setUsageLogs((logData as UsageLog[]) ?? []);
   }
 
   useEffect(() => {
@@ -181,6 +190,52 @@ export function AdminPage() {
     await refreshPrinters();
   }
 
+  async function handleDeleteBooking(booking: Booking) {
+    const hasFiles = Boolean(
+      (Array.isArray(booking.drive_files) && booking.drive_files.length > 0) ||
+        booking.drive_file_id ||
+        booking.slicer_drive_file_id
+    );
+
+    let driveWarning = false;
+    if (hasFiles) {
+      try {
+        await deleteBookingDriveFiles(booking.id);
+      } catch {
+        driveWarning = true;
+      }
+    }
+
+    const { error } = await supabase.from('bookings').delete().eq('id', booking.id);
+    if (error) {
+      throw new Error(error.message);
+    }
+
+    setNotice({
+      type: driveWarning ? 'warning' : 'success',
+      text: driveWarning
+        ? 'ลบคำขอจองแล้ว แต่ลบไฟล์ใน Google Drive ไม่สำเร็จ กรุณาตรวจสอบในไดรฟ์อีกครั้ง'
+        : 'ลบคำขอจองและไฟล์ใน Google Drive เรียบร้อยแล้ว โดยสถิติการใช้งานยังคงบันทึกไว้',
+    });
+
+    await fetchAdminData();
+  }
+
+  async function handleEstimateSent(payload: {
+    bookingId: string;
+    estimatedMinutes: number;
+    printDate: string;
+    pickupDate: string;
+    estimateSentAt: string;
+    studentEmail: string;
+  }) {
+    setNotice({
+      type: 'success',
+      text: `ส่งผลประเมินเวลาพิมพ์ ${payload.estimatedMinutes} นาที ไปยัง ${payload.studentEmail} เรียบร้อยแล้ว`,
+    });
+    await fetchAdminData();
+  }
+
   const pendingCount = bookings.filter((b) => b.status === 'pending').length;
 
   const tabs: Array<{ id: AdminTab; label: string; count?: number; icon: typeof ClockIcon }> = [
@@ -264,6 +319,8 @@ export function AdminPage() {
             printers={printers}
             onApprove={handleApprove}
             onReject={handleReject}
+            onDeleteBooking={handleDeleteBooking}
+            onEstimateSent={handleEstimateSent}
           />
         )}
         {tab === 'active' && (
@@ -275,7 +332,7 @@ export function AdminPage() {
           />
         )}
         {tab === 'terms' && <TermManagerPanel terms={terms} onRefresh={fetchAdminData} />}
-        {tab === 'csv' && <CsvExportPanel bookings={bookings} terms={terms} />}
+        {tab === 'csv' && <CsvExportPanel bookings={bookings} usageLogs={usageLogs} terms={terms} />}
         {tab === 'admins' && (
           <AdminTeamPanel
             members={adminMembers}

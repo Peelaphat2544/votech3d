@@ -30,17 +30,13 @@ export function HeroBanner({ activeTerm }: HeroBannerProps) {
             </span>
           </div>
 
-          <h1 className="font-display-tight text-[1.9rem] leading-[1.14] font-bold text-slate-900 sm:text-4xl lg:text-[2.7rem] xl:text-5xl">
+          <h1 className="font-display-tight text-[1.9rem] leading-[1.16] font-bold text-slate-900 sm:text-4xl lg:text-[2.65rem] xl:text-5xl">
             ระบบจองคิว
             <br />
             <span className="bg-gradient-to-r from-blue-600 to-sky-500 bg-clip-text text-transparent">
               เครื่องพิมพ์ 3 มิติ
             </span>
           </h1>
-
-          <p className="max-w-lg text-sm leading-relaxed text-slate-600 sm:text-base">
-            เช็กสถานะเครื่องพิมพ์แบบเรียลไทม์ อัปโหลดไฟล์ และจองคิวได้ทันที
-          </p>
 
           <div className="flex flex-col gap-2.5 pt-1 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3">
             <Link

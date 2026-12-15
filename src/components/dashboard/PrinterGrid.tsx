@@ -147,11 +147,48 @@ export function PrinterGrid({ printers, queue }: PrinterGridProps) {
                 />
               </div>
 
-              {isPrinting && (
+              {isPrinting && typeof printer.print_progress === 'number' ? (
+                <div className="space-y-1.5">
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-blue-100/85">
+                    <div
+                      className="h-full rounded-full bg-blue-600 transition-all duration-500"
+                      style={{
+                        width: `${Math.max(4, Math.min(100, printer.print_progress))}%`,
+                      }}
+                    />
+                  </div>
+                  <div className="num-tabular flex items-center justify-between gap-2 text-[11px] font-semibold">
+                    <span className="text-blue-700">
+                      {printer.bambu_state === 'PAUSE'
+                        ? `พักชั่วคราว ${printer.print_progress}%`
+                        : printer.bambu_state === 'PREPARE' && printer.print_progress === 0
+                          ? 'กำลังเตรียมเครื่องพิมพ์'
+                          : `ความคืบหน้า ${printer.print_progress}%`}
+                    </span>
+                    {typeof printer.remaining_minutes === 'number' && printer.remaining_minutes > 0 && (
+                      <span className="text-slate-600">
+                        เหลือประมาณ {printer.remaining_minutes} นาที
+                      </span>
+                    )}
+                  </div>
+                </div>
+              ) : isPrinting ? (
                 <div className="lab-shimmer-track h-1.5 w-full rounded-full" aria-hidden="true">
                   <div className="lab-shimmer-bar" />
                 </div>
-              )}
+              ) : null}
+
+              {printer.last_telemetry_at &&
+                (typeof printer.nozzle_temp === 'number' || typeof printer.bed_temp === 'number') && (
+                  <div className="num-tabular flex items-center justify-between gap-2 rounded-lg border border-slate-200/75 bg-slate-50/80 px-2.5 py-1 text-[11px] font-medium text-slate-600">
+                    {typeof printer.nozzle_temp === 'number' && (
+                      <span>หัวพิมพ์ {Math.round(printer.nozzle_temp)}°C</span>
+                    )}
+                    {typeof printer.bed_temp === 'number' && (
+                      <span>ฐานพิมพ์ {Math.round(printer.bed_temp)}°C</span>
+                    )}
+                  </div>
+                )}
             </div>
 
             <div className="rounded-xl border border-slate-200/80 bg-white/75 px-3 py-2 text-xs text-slate-700">
@@ -159,6 +196,11 @@ export function PrinterGrid({ printers, queue }: PrinterGridProps) {
                 <div className="truncate">
                   <span className="font-semibold text-blue-600">กำลังพิมพ์:</span>{' '}
                   {activeJob.project_title} • {activeJob.student_name}
+                </div>
+              ) : isPrinting && printer.current_gcode_file ? (
+                <div className="truncate">
+                  <span className="font-semibold text-blue-600">ไฟล์ที่พิมพ์:</span>{' '}
+                  {printer.current_gcode_file}
                 </div>
               ) : nextJob ? (
                 <div className="space-y-0.5">

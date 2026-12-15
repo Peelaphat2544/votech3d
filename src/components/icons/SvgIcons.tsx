@@ -765,3 +765,57 @@ export function SparkleChatIcon({ className, ...props }: SVGProps<SVGSVGElement>
     </svg>
   );
 }
+
+/**
+ * EyeOffIcon — Kubai 24x24 Line-Duotone Hide History Icon
+ */
+export function EyeOffIcon({ className, ...props }: SVGProps<SVGSVGElement>) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.75}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={mergeClass('kubai-icon', className)}
+      {...props}
+    >
+      <path d="M9.88 9.88a3 3 0 1 0 4.24 4.24" />
+      <path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68" />
+      <path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61" />
+      <path d="m2 2 20 20" />
+    </svg>
+  );
+}
+
+/**
+ * MailSendIcon — Kubai 24x24 Line-Duotone Envelope Notification Icon
+ */
+export function MailSendIcon({ className, ...props }: SVGProps<SVGSVGElement>) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.75}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={mergeClass('kubai-icon', className)}
+      {...props}
+    >
+      <rect
+        x="3"
+        y="5"
+        width="18"
+        height="14"
+        rx="2.5"
+        fill="currentColor"
+        fillOpacity="0.1"
+      />
+      <path d="m3.5 6.5 8.5 6 8.5-6" />
+    </svg>
+  );
+}

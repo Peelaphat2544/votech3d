@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/Votech3DMonitor/
+build/build/
+build/dist/
+build/output/
+*.log
+config.json

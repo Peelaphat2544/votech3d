@@ -41,8 +41,12 @@ export function DashboardPage() {
 
       <section className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="font-display-tight text-lg font-bold text-slate-900">สถานะเครื่องพิมพ์</h2>
-          <span className="text-xs font-medium text-slate-500">อัปเดตอัตโนมัติแบบเรียลไทม์</span>
+          <h2 className="font-display-tight text-lg font-bold text-slate-900 sm:text-xl">
+            สถานะเครื่องพิมพ์
+          </h2>
+          <span className="text-xs font-medium text-slate-500 sm:text-sm">
+            อัปเดตอัตโนมัติแบบเรียลไทม์
+          </span>
         </div>
         <PrinterGrid printers={printers} queue={visibleQueue} />
         <UsageGauges printers={printers} queue={visibleQueue} />
@@ -50,7 +54,9 @@ export function DashboardPage() {
 
       <section className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="font-display-tight text-lg font-bold text-slate-900">ตารางและคิวพิมพ์</h2>
+          <h2 className="font-display-tight text-lg font-bold text-slate-900 sm:text-xl">
+            ตารางและคิวพิมพ์
+          </h2>
           <div className="inline-flex rounded-xl border border-slate-200/80 bg-slate-100/90 p-1">
             <button
               type="button"

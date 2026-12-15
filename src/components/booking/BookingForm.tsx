@@ -6,6 +6,7 @@ import {
   formatUploadBytes,
   getFreshUploadAccessToken,
   mapUploadBytesToProgress,
+  MAX_FILES_PER_BOOKING,
   rollbackUploadedDriveFiles,
   sendBookingConfirmationEmail,
   SessionExpiredError,
@@ -33,8 +34,16 @@ import {
   validateBookingTimeRange,
 } from '../../lib/schedule';
 import { useAuth } from '../../hooks/useAuth';
-import type { AcademicTerm, BookingOption, PrintMode } from '../../types/database';
-import { FileDropzone } from './FileDropzone';
+import {
+  FILAMENT_COLOR_OPTIONS,
+  FILAMENT_TYPE_OPTIONS,
+  type AcademicTerm,
+  type BookingOption,
+  type DriveFileItem,
+  type PrintMode,
+  type TeacherOption,
+} from '../../types/database';
+import { FileDropzone, MultiFileDropzone } from './FileDropzone';
 import {
   BookingConfirmationModal,
   type BookingConfirmationData,
@@ -128,6 +137,40 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
   );
   const [estimatedMinutes, setEstimatedMinutes] = useState(initialDraft?.estimatedMinutes ?? '');
 
+  const [teachers, setTeachers] = useState<TeacherOption[]>([]);
+  const [loadingTeachers, setLoadingTeachers] = useState(true);
+  const [assignedTeacherEmail, setAssignedTeacherEmail] = useState(
+    initialDraft?.assignedTeacherEmail ?? ''
+  );
+  const [filamentType, setFilamentType] = useState(initialDraft?.filamentType ?? '');
+  const [filamentColor, setFilamentColor] = useState(initialDraft?.filamentColor ?? '');
+
+  useEffect(() => {
+    let active = true;
+    async function loadTeachers() {
+      setLoadingTeachers(true);
+      const { data, error: rpcError } = await supabase.rpc('list_responsible_teachers');
+      if (!active) return;
+
+      if (!rpcError && Array.isArray(data)) {
+        const list = (data as TeacherOption[]).filter((t) => Boolean(t.email));
+        setTeachers(list);
+        setAssignedTeacherEmail((prev) => {
+          if (prev && list.some((t) => t.email.toLowerCase() === prev.toLowerCase())) {
+            return prev;
+          }
+          return '';
+        });
+      }
+      setLoadingTeachers(false);
+    }
+
+    void loadTeachers();
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const parsedEstimatedMinutes = (() => {
     const v = Number(estimatedMinutes);
     return Number.isFinite(v) && v > 0 ? Math.round(v) : null;
@@ -139,7 +182,7 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
       : null;
   const computedEndTime = autoEndResult?.endTime ?? '';
   const [notes, setNotes] = useState(initialDraft?.notes ?? '');
-  const [modelFile, setModelFile] = useState<File | null>(null);
+  const [modelFiles, setModelFiles] = useState<File[]>([]);
   const [slicerImage, setSlicerImage] = useState<File | null>(null);
   const [modelFileError, setModelFileError] = useState<string | null>(null);
   const [slicerFileError, setSlicerFileError] = useState<string | null>(null);
@@ -150,6 +193,7 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
     useState<SubmissionProgressState>(INITIAL_PROGRESS_STATE);
 
   const inLineBrowser = isLineInAppBrowser();
+  const maxModelFiles = option === 'A' ? MAX_FILES_PER_BOOKING - 1 : MAX_FILES_PER_BOOKING;
 
   useEffect(() => {
     saveBookingDraft({
@@ -162,6 +206,9 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
       requestedStartTime,
       requestedEndTime: computedEndTime || undefined,
       estimatedMinutes,
+      assignedTeacherEmail: assignedTeacherEmail || undefined,
+      filamentType: filamentType || undefined,
+      filamentColor: filamentColor || undefined,
       notes,
     });
   }, [
@@ -174,6 +221,9 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
     requestedStartTime,
     computedEndTime,
     estimatedMinutes,
+    assignedTeacherEmail,
+    filamentType,
+    filamentColor,
     notes,
   ]);
 
@@ -264,34 +314,73 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
     }
     setError(null);
     setSlicerFileError(null);
-    if (modelFile) {
-      const recheckError = validateSingleBookingFile('model', nextOption, modelFile);
-      if (recheckError) {
-        setModelFile(null);
-        setModelFileError(recheckError);
-      } else {
-        setModelFileError(null);
+
+    const nextMax = nextOption === 'A' ? MAX_FILES_PER_BOOKING - 1 : MAX_FILES_PER_BOOKING;
+    if (modelFiles.length > 0) {
+      const compatible: File[] = [];
+      let rejectedMessage: string | null = null;
+
+      for (const file of modelFiles) {
+        const recheckError = validateSingleBookingFile('model', nextOption, file);
+        if (recheckError) {
+          rejectedMessage = recheckError;
+        } else if (compatible.length < nextMax) {
+          compatible.push(file);
+        } else {
+          rejectedMessage = `สามารถแนบไฟล์ได้สูงสุด ${MAX_FILES_PER_BOOKING} ไฟล์ต่อคำขอ`;
+        }
       }
+
+      setModelFiles(compatible);
+      setModelFileError(rejectedMessage);
     } else {
       setModelFileError(null);
     }
   }
 
-  function handleModelFileChange(file: File | null) {
+  function handleAddModelFiles(incomingFiles: File[]) {
     setError(null);
-    if (!file) {
-      setModelFile(null);
-      setModelFileError(null);
-      return;
+    if (incomingFiles.length === 0) return;
+
+    const existingKeys = new Set(
+      modelFiles.map((f) => `${f.name}-${f.size}-${f.lastModified}`)
+    );
+    const nextList = [...modelFiles];
+    let firstError: string | null = null;
+
+    for (const file of incomingFiles) {
+      const validationError = validateSingleBookingFile('model', option, file);
+      if (validationError) {
+        firstError ??= validationError;
+        continue;
+      }
+
+      const key = `${file.name}-${file.size}-${file.lastModified}`;
+      if (existingKeys.has(key)) continue;
+
+      if (nextList.length >= maxModelFiles) {
+        firstError ??= `สามารถแนบไฟล์ได้สูงสุด ${MAX_FILES_PER_BOOKING} ไฟล์ต่อคำขอ`;
+        break;
+      }
+
+      existingKeys.add(key);
+      nextList.push(file);
     }
-    const validationError = validateSingleBookingFile('model', option, file);
-    if (validationError) {
-      setModelFile(null);
-      setModelFileError(validationError);
-      return;
-    }
+
+    setModelFiles(nextList);
+    setModelFileError(firstError);
+  }
+
+  function handleRemoveModelFile(index: number) {
+    setError(null);
     setModelFileError(null);
-    setModelFile(file);
+    setModelFiles((prev) => prev.filter((_, idx) => idx !== index));
+  }
+
+  function handleClearAllModelFiles() {
+    setError(null);
+    setModelFileError(null);
+    setModelFiles([]);
   }
 
   function handleSlicerImageChange(file: File | null) {
@@ -318,6 +407,19 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
 
     if (!studentName.trim() || !studentClass.trim() || !projectTitle.trim()) {
       setError('กรุณากรอกชื่อ-สกุล ชั้น/ห้อง และชื่อชิ้นงานให้ครบถ้วน');
+      return;
+    }
+
+    const selectedTeacher = teachers.find(
+      (t) => t.email.toLowerCase() === assignedTeacherEmail.trim().toLowerCase()
+    );
+    if (!selectedTeacher) {
+      setError('กรุณาเลือกครูผู้รับผิดชอบ');
+      return;
+    }
+
+    if (!filamentType) {
+      setError('กรุณาเลือกชนิดเส้นพลาสติก');
       return;
     }
 
@@ -372,7 +474,7 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
       resolvedEndTime = fallbackEnd.endTime;
     }
 
-    const fileError = validateBookingFiles(option, modelFile, slicerImage, parsedMinutes);
+    const fileError = validateBookingFiles(option, modelFiles, slicerImage, parsedMinutes);
     if (fileError) {
       setError(fileError);
       return;
@@ -391,26 +493,26 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
       const accessToken = await getFreshUploadAccessToken();
 
       const bookingId = crypto.randomUUID();
-      const uploadMeta = {
+      const baseUploadMeta = {
         studentName: studentName.trim(),
         classroom: studentClass.trim(),
         projectTitle: projectTitle.trim(),
+        option,
       };
 
-      // Upload sequentially (slicer image first, then optional/required 3D model) to halve peak Android WebView RAM
-      const uploadQueue: Array<{ kind: 'model' | 'slicer'; file: File }> = [];
+      const uploadQueue: Array<{ kind: 'model' | 'slicer'; file: File; fileIndex: number }> = [];
       if (option === 'A' && slicerImage) {
-        uploadQueue.push({ kind: 'slicer', file: slicerImage });
+        uploadQueue.push({ kind: 'slicer', file: slicerImage, fileIndex: 1 });
       }
-      if (modelFile) {
-        uploadQueue.push({ kind: 'model', file: modelFile });
-      }
+      modelFiles.forEach((file, idx) => {
+        uploadQueue.push({ kind: 'model', file, fileIndex: idx + 1 });
+      });
 
       updateProgress(BOOKING_PROGRESS_RANGES.PREPARE_END, PROGRESS_TEXT.PREPARE);
       await waitMs(120);
 
-      // Stage 2 (15–70%): real XHR byte-level upload progress across queued files
-      // Stage 3 (70–88%): smooth asymptotic progress while awaiting Google Drive storage
+      // Stage 2 (15–70%): sequential Resumable Upload directly to Google Drive with byte progress
+      // Stage 3 (70–88%): finalize file sharing permissions cleanly
       const initialTotalBytes = uploadQueue.reduce(
         (sum, item) => sum + Math.max(1, item.file.size),
         0
@@ -420,72 +522,85 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
       updateProgress(
         BOOKING_PROGRESS_RANGES.UPLOAD_START,
         PROGRESS_TEXT.UPLOAD,
-        `0 KB / ${formatUploadBytes(initialTotalBytes)}`
+        `ไฟล์ที่ 1/${uploadQueue.length} • 0 KB / ${formatUploadBytes(initialTotalBytes)}`
       );
 
-      let modelDrive: DriveUploadResult | null = null;
-      let slicerDrive: DriveUploadResult | null = null;
+      const uploadedDriveFiles: DriveFileItem[] = [];
+      let firstModelDrive: DriveUploadResult | null = null;
+      let firstSlicerDrive: DriveUploadResult | null = null;
 
       for (let idx = 0; idx < uploadQueue.length; idx += 1) {
         const item = uploadQueue[idx];
         const isLastFile = idx === uploadQueue.length - 1;
         let currentFileTotal = Math.max(1, item.file.size);
 
-        const uploaded = await uploadBookingFileToDrive(item.file, item.kind, uploadMeta, {
-          accessToken,
-          signal: abortController.signal,
-          onProgress: ({ loaded, total }) => {
-            currentFileTotal = Math.max(currentFileTotal, total);
-            const remainingBytes = uploadQueue
-              .slice(idx + 1)
-              .reduce((sum, next) => sum + Math.max(1, next.file.size), 0);
-            const dynamicTotal = Math.max(
-              initialTotalBytes,
-              completedBytesBeforeCurrent + currentFileTotal + remainingBytes
-            );
-            const combinedLoaded = Math.min(dynamicTotal, completedBytesBeforeCurrent + loaded);
-            const mapped = mapUploadBytesToProgress(
-              combinedLoaded,
-              dynamicTotal,
-              BOOKING_PROGRESS_RANGES.UPLOAD_START,
-              BOOKING_PROGRESS_RANGES.UPLOAD_END
-            );
-            updateProgress(
-              mapped,
-              PROGRESS_TEXT.UPLOAD,
-              `${formatUploadBytes(combinedLoaded)} / ${formatUploadBytes(dynamicTotal)}`
-            );
-          },
-          onUploadComplete: () => {
-            if (isLastFile) {
-              updateProgress(BOOKING_PROGRESS_RANGES.UPLOAD_END, PROGRESS_TEXT.DRIVE);
-              startAsymptoticProgress(87.5, PROGRESS_TEXT.DRIVE, 0.13, 280);
-            } else {
-              const softCeiling = Math.min(68, progressRef.current + 3);
-              startAsymptoticProgress(softCeiling, PROGRESS_TEXT.UPLOAD, 0.2, 260);
-            }
-          },
-        });
+        const uploaded = await uploadBookingFileToDrive(
+          item.file,
+          item.kind,
+          { ...baseUploadMeta, fileIndex: item.fileIndex },
+          {
+            accessToken,
+            signal: abortController.signal,
+            onProgress: ({ loaded, total }) => {
+              currentFileTotal = Math.max(currentFileTotal, total);
+              const remainingBytes = uploadQueue
+                .slice(idx + 1)
+                .reduce((sum, next) => sum + Math.max(1, next.file.size), 0);
+              const dynamicTotal = Math.max(
+                initialTotalBytes,
+                completedBytesBeforeCurrent + currentFileTotal + remainingBytes
+              );
+              const combinedLoaded = Math.min(dynamicTotal, completedBytesBeforeCurrent + loaded);
+              const mapped = mapUploadBytesToProgress(
+                combinedLoaded,
+                dynamicTotal,
+                BOOKING_PROGRESS_RANGES.UPLOAD_START,
+                BOOKING_PROGRESS_RANGES.UPLOAD_END
+              );
+              updateProgress(
+                mapped,
+                PROGRESS_TEXT.UPLOAD,
+                `ไฟล์ที่ ${idx + 1}/${uploadQueue.length} • ${formatUploadBytes(combinedLoaded)} / ${formatUploadBytes(dynamicTotal)}`
+              );
+            },
+            onUploadComplete: () => {
+              if (isLastFile) {
+                updateProgress(BOOKING_PROGRESS_RANGES.UPLOAD_END, PROGRESS_TEXT.DRIVE);
+                startAsymptoticProgress(87.5, PROGRESS_TEXT.DRIVE, 0.14, 240);
+              } else {
+                const softCeiling = Math.min(68, progressRef.current + 3);
+                startAsymptoticProgress(softCeiling, PROGRESS_TEXT.UPLOAD, 0.2, 240);
+              }
+            },
+          }
+        );
 
         stopAsymptoticProgress();
         uploadedForRollback.push(uploaded);
         completedBytesBeforeCurrent += currentFileTotal;
 
-        if (item.kind === 'model') {
-          modelDrive = uploaded;
-        } else {
-          slicerDrive = uploaded;
+        uploadedDriveFiles.push({
+          fileId: uploaded.fileId,
+          fileUrl: uploaded.fileUrl,
+          fileName: uploaded.fileName,
+          sizeBytes: uploaded.sizeBytes,
+          kind: uploaded.kind,
+          mimeType: uploaded.mimeType,
+        });
+
+        if (item.kind === 'model' && !firstModelDrive) {
+          firstModelDrive = uploaded;
+        }
+        if (item.kind === 'slicer' && !firstSlicerDrive) {
+          firstSlicerDrive = uploaded;
         }
       }
 
-      if (option === 'B' && !modelDrive) {
+      if (option === 'B' && !firstModelDrive) {
         throw new Error('อัปโหลดไฟล์โมเดลไปยัง Google Drive ไม่สำเร็จ');
       }
-      if (option === 'A' && !slicerDrive) {
+      if (option === 'A' && !firstSlicerDrive) {
         throw new Error('อัปโหลดภาพ Slicer ไปยัง Google Drive ไม่สำเร็จ');
-      }
-      if (modelFile && !modelDrive) {
-        throw new Error('อัปโหลดไฟล์โมเดลไปยัง Google Drive ไม่สำเร็จ');
       }
 
       updateProgress(BOOKING_PROGRESS_RANGES.DRIVE_END, PROGRESS_TEXT.DRIVE);
@@ -495,6 +610,7 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
       startAsymptoticProgress(95, PROGRESS_TEXT.SAVE, 0.24, 200);
 
       const effectivePrintMode: PrintMode = option === 'A' ? 'self' : printMode;
+      const teacherDisplayName = selectedTeacher.full_name?.trim() || selectedTeacher.email;
 
       const { data: inserted, error: insertError } = await supabase
         .from('bookings')
@@ -512,15 +628,22 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
           option,
           print_mode: effectivePrintMode,
           estimated_minutes: parsedMinutes,
+          assigned_teacher_email: selectedTeacher.email,
+          assigned_teacher_name: teacherDisplayName,
+          filament_type: filamentType,
+          filament_color: filamentColor.trim() || null,
           notes: notes.trim() || null,
           file_path: null,
           slicer_image_path: null,
-          drive_file_id: modelDrive?.fileId ?? null,
-          drive_file_url: modelDrive?.fileUrl ?? null,
-          slicer_drive_file_id: slicerDrive?.fileId ?? null,
-          slicer_drive_url: slicerDrive?.fileUrl ?? null,
+          drive_file_id: firstModelDrive?.fileId ?? null,
+          drive_file_url: firstModelDrive?.fileUrl ?? null,
+          slicer_drive_file_id: firstSlicerDrive?.fileId ?? null,
+          slicer_drive_url: firstSlicerDrive?.fileUrl ?? null,
+          drive_files: uploadedDriveFiles,
         })
-        .select('id, pickup_code, student_email, student_class, project_title, option, print_mode')
+        .select(
+          'id, pickup_code, student_email, student_class, project_title, option, print_mode, assigned_teacher_name, filament_type, filament_color'
+        )
         .single();
 
       stopAsymptoticProgress();
@@ -529,7 +652,7 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
         throw new Error(insertError?.message ?? 'ไม่สามารถบันทึกคำขอจองได้');
       }
 
-      // Stage 5: 96–100% — finalizing pickup code, student email & LINE broadcast
+      // Stage 5: 96–100% — finalizing pickup code, student/teacher email & LINE broadcast
       updateProgress(BOOKING_PROGRESS_RANGES.SAVE_END, PROGRESS_TEXT.FINALIZE);
       startAsymptoticProgress(99, PROGRESS_TEXT.FINALIZE, 0.25, 200);
 
@@ -549,6 +672,10 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
         studentEmail: inserted.student_email,
         option: inserted.option as BookingOption,
         printMode: (inserted.print_mode as PrintMode) ?? effectivePrintMode,
+        assignedTeacherName: inserted.assigned_teacher_name ?? teacherDisplayName,
+        filamentType: inserted.filament_type ?? filamentType,
+        filamentColor: inserted.filament_color ?? (filamentColor.trim() || null),
+        fileCount: uploadedDriveFiles.length,
         emailSent,
       });
 
@@ -557,7 +684,7 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
       setProjectTitle('');
       setEstimatedMinutes('');
       setNotes('');
-      setModelFile(null);
+      setModelFiles([]);
       setSlicerImage(null);
       setModelFileError(null);
       setSlicerFileError(null);
@@ -617,7 +744,7 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
             }`}
           >
             <SlicerLayersIcon className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">แบบ A มีภาพ Slicer</span>
+            <span className="truncate">ทราบเวลาพิมพ์</span>
           </button>
           <button
             type="button"
@@ -630,7 +757,7 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
             }`}
           >
             <FilamentSpoolIcon className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">แบบ B ส่งเฉพาะ .stl</span>
+            <span className="truncate">ประเมินเวลาพิมพ์</span>
           </button>
         </div>
       </div>
@@ -679,16 +806,20 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
               <PrinterIcon className="h-4 w-4" />
             </div>
             <div className="space-y-0.5">
-              <p className="font-bold text-blue-950">แบบ A • นักเรียนมาใช้งานเครื่องพิมพ์ด้วยตนเอง</p>
+              <p className="font-bold text-blue-950">
+                โหมดทราบเวลาพิมพ์ • นักเรียนมาใช้งานเครื่องพิมพ์ด้วยตนเอง
+              </p>
               <p className="text-blue-800/90">
-                กรุณามาใช้งานเครื่องพิมพ์ด้วยตนเองตามวันและเวลาที่จองไว้ โดยแนบภาพหน้าจอ Slicer พร้อมเวลาพิมพ์ ไม่จำเป็นต้องแนบไฟล์ .stl
+                กรุณามาใช้งานเครื่องพิมพ์ด้วยตนเองตามวันและเวลาที่จองไว้ โดยแนบภาพหน้าจอ Slicer พร้อมระบุเวลาพิมพ์ สามารถแนบไฟล์โมเดลเพิ่มได้เมื่อต้องการ
               </p>
             </div>
           </div>
         ) : (
           <div className="space-y-2.5 rounded-2xl border border-slate-200/85 bg-slate-50/70 p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <label className="text-xs font-bold text-slate-800">เลือกรูปแบบการพิมพ์สำหรับแบบ B *</label>
+              <label className="text-xs font-bold text-slate-800">
+                เลือกรูปแบบการพิมพ์สำหรับโหมดประเมินเวลาพิมพ์ *
+              </label>
               <span className="text-[11px] font-medium text-slate-500">เลือกได้ 1 ตัวเลือก</span>
             </div>
 
@@ -744,7 +875,7 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
                 <div className="min-w-0 space-y-0.5">
                   <p className="text-xs font-bold text-slate-900">ให้ครูพิมพ์ให้</p>
                   <p className="text-[11px] leading-relaxed text-slate-600">
-                    ฝากครูดำเนินการพิมพ์ให้แทน ไม่การันตีตามวันเวลาที่กำหนด
+                    มอบหมายครูผู้ดูแลพิมพ์ให้แทน ไม่รับรองเวลาเสร็จตามกำหนด
                   </p>
                 </div>
               </button>
@@ -754,7 +885,7 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
               <div className="flex items-start gap-2.5 rounded-xl border border-amber-200/90 bg-amber-50/95 px-3.5 py-2.5 text-xs leading-relaxed text-amber-900">
                 <AlertTriangleIcon className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
                 <span>
-                  กรณีเลือกให้ครูพิมพ์ให้ ระบบไม่สามารถการันตีว่าจะได้รับชิ้นงานตรงตามวันและเวลาที่กำหนด ครูจะจัดพิมพ์ตามความเหมาะสมของคิวงาน
+                  กรณีเลือกให้ครูพิมพ์ให้ ระบบไม่สามารถรับรองว่าจะได้รับชิ้นงานตรงตามวันและเวลาที่กำหนด ครูผู้ดูแลจะประเมินเวลาและแจ้งกำหนดการให้ทราบทางอีเมล
                 </span>
               </div>
             )}
@@ -775,7 +906,74 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
           </div>
 
           <div>
-            <label className="mb-1.5 block text-xs font-semibold text-slate-700">วันที่ต้องการพิมพ์ *</label>
+            <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+              ครูผู้รับผิดชอบ *
+            </label>
+            <select
+              required
+              disabled={submitting || loadingTeachers}
+              value={assignedTeacherEmail}
+              onChange={(e) => setAssignedTeacherEmail(e.target.value)}
+              className="lab-input px-3.5 py-2.5 text-base sm:text-sm"
+            >
+              <option value="">
+                {loadingTeachers ? 'กำลังโหลดรายชื่อครู...' : 'เลือกครูผู้รับผิดชอบ'}
+              </option>
+              {teachers.map((teacher) => (
+                <option key={teacher.email} value={teacher.email}>
+                  {teacher.full_name ? `${teacher.full_name} — ${teacher.email}` : teacher.email}
+                </option>
+              ))}
+            </select>
+            <p className="mt-1.5 text-[11px] text-slate-500">
+              ระบบจะส่งแจ้งเตือนไปยัง LINE OA และอีเมลของครูที่เลือกโดยตรง
+            </p>
+          </div>
+
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+              ชนิดเส้นพลาสติก *
+            </label>
+            <select
+              required
+              disabled={submitting}
+              value={filamentType}
+              onChange={(e) => setFilamentType(e.target.value)}
+              className="lab-input px-3.5 py-2.5 text-base sm:text-sm"
+            >
+              <option value="">เลือกชนิดเส้นพลาสติก</option>
+              {FILAMENT_TYPE_OPTIONS.map((typeOption) => (
+                <option key={typeOption} value={typeOption}>
+                  {typeOption}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+              สีเส้นพลาสติกที่ต้องการ
+            </label>
+            <select
+              disabled={submitting}
+              value={filamentColor}
+              onChange={(e) => setFilamentColor(e.target.value)}
+              className="lab-input px-3.5 py-2.5 text-base sm:text-sm"
+            >
+              <option value="">ไม่ระบุ</option>
+              {FILAMENT_COLOR_OPTIONS.map((colorOption) => (
+                <option key={colorOption} value={colorOption}>
+                  {colorOption}
+                </option>
+              ))}
+            </select>
+            <p className="mt-1.5 text-[11px] text-slate-500">เลือกหรือไม่เลือกก็ได้ ตามสีที่มีในห้องปฏิบัติการ</p>
+          </div>
+
+          <div className="sm:col-span-2">
+            <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+              วันที่ต้องการพิมพ์ *
+            </label>
             <input
               type="date"
               required
@@ -793,7 +991,7 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
               </p>
             ) : option === 'B' && printMode === 'teacher' ? (
               <p className="mt-1.5 text-[11px] text-slate-500">
-                เลือกได้เฉพาะวันจันทร์–ศุกร์ กรณีให้ครูพิมพ์ให้ไม่ต้องระบุเวลา ครูจะประเมินและจัดคิวให้
+                เลือกได้เฉพาะวันจันทร์–ศุกร์ กรณีให้ครูพิมพ์ให้ไม่ต้องระบุเวลา ครูจะประเมินและแจ้งกำหนดการทางอีเมล
               </p>
             ) : (
               <p className="mt-1.5 text-[11px] text-slate-500">เลือกได้เฉพาะวันจันทร์ถึงวันศุกร์</p>
@@ -899,7 +1097,7 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
                   <p className="mt-1.5 text-xs font-semibold text-rose-600">{timeRangeError}</p>
                 ) : autoEndResult?.exceedsClose ? (
                   <p className="num-tabular mt-1.5 text-[11px] font-medium text-amber-700">
-                    เวลาพิมพ์รวมเสร็จประมาณ {autoEndResult.projectedEndTime} น. ระบบกำหนดเวลาสิ้นสุดที่ 18:00 น. ให้อัตโนมัติ หรือลองเลือกเวลาเริ่มต้นให้เร็วขึ้น
+                    เวลาพิมพ์รวมเสร็จประมาณ {autoEndResult.projectedEndTime} น. ระบบกำหนดเวลาสิ้นสุดที่ 18:00 น. ให้อัตโนมัติ หรือกรุณาเลือกเวลาเริ่มต้นให้เร็วขึ้น
                   </p>
                 ) : (
                   <p className="mt-1.5 text-[11px] text-blue-700">
@@ -917,30 +1115,38 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
               <FileDropzone
                 label="ภาพหน้าจอ Slicer *"
                 accept="image/*"
-                helperText="เลือกภาพ PNG, JPG หรือ WEBP สูงสุด 25 MB"
+                helperText="เลือกภาพ PNG, JPG หรือ WEBP สูงสุด 50 MB"
                 file={slicerImage}
                 errorMessage={slicerFileError}
                 disabled={submitting}
                 onChange={handleSlicerImageChange}
               />
-              <FileDropzone
+              <MultiFileDropzone
                 label="ไฟล์โมเดล .stl หรือ .gcode เพิ่มเติม"
-                helperText="ไม่จำเป็นต้องส่งไฟล์ในแบบ A หรือแนบเพิ่มได้สูงสุด 25 MB"
-                file={modelFile}
+                helperText="ไม่จำเป็นต้องส่งไฟล์ในโหมดนี้ หรือแนบเพิ่มได้สูงสุด 9 ไฟล์ ไม่เกิน 50 MB ต่อไฟล์"
+                files={modelFiles}
+                maxFiles={maxModelFiles}
                 errorMessage={modelFileError}
                 disabled={submitting}
-                onChange={handleModelFileChange}
+                onAddFiles={handleAddModelFiles}
+                onRemoveFile={handleRemoveModelFile}
+                onClearAll={handleClearAllModelFiles}
               />
             </>
           ) : (
-            <FileDropzone
-              label="ไฟล์โมเดล .stl *"
-              helperText="เลือกไฟล์ .stl สูงสุด 25 MB"
-              file={modelFile}
-              errorMessage={modelFileError}
-              disabled={submitting}
-              onChange={handleModelFileChange}
-            />
+            <div className="sm:col-span-2">
+              <MultiFileDropzone
+                label="ไฟล์โมเดล .stl *"
+                helperText="เลือกไฟล์ .stl ได้สูงสุด 10 ไฟล์ ไม่เกิน 50 MB ต่อไฟล์"
+                files={modelFiles}
+                maxFiles={maxModelFiles}
+                errorMessage={modelFileError}
+                disabled={submitting}
+                onAddFiles={handleAddModelFiles}
+                onRemoveFile={handleRemoveModelFile}
+                onClearAll={handleClearAllModelFiles}
+              />
+            </div>
           )}
         </div>
       </div>
@@ -951,7 +1157,7 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
           rows={3}
           value={notes}
           onChange={(e) => setNotes(e.target.value)}
-          placeholder="เช่น ความละเอียด 0.2mm, Infill 20%, สีเส้นพลาสติกที่ต้องการ"
+          placeholder="เช่น ความละเอียด 0.2mm, Infill 20%, รายละเอียดประกอบเพิ่มเติม"
           className="lab-input px-3.5 py-2.5 text-base sm:text-sm"
         />
       </div>

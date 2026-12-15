@@ -9,6 +9,10 @@ export interface BookingConfirmationData {
   studentEmail: string;
   option: 'A' | 'B';
   printMode: PrintMode;
+  assignedTeacherName?: string | null;
+  filamentType?: string | null;
+  filamentColor?: string | null;
+  fileCount?: number;
   emailSent: boolean;
 }
 
@@ -61,9 +65,20 @@ export function BookingConfirmationModal({
             ส่งคำขอจองคิวสำเร็จ
           </h3>
           <p className="mt-1 text-xs font-medium text-slate-500">
-            {data.projectTitle} • {data.studentClass} • แบบ {data.option} •{' '}
+            {data.projectTitle} • {data.studentClass} •{' '}
+            {data.option === 'A' ? 'ทราบเวลาพิมพ์' : 'ประเมินเวลาพิมพ์'} •{' '}
             {data.option === 'B' && data.printMode === 'teacher' ? 'ให้ครูพิมพ์ให้' : 'มาพิมพ์ด้วยตนเอง'}
           </p>
+          {(data.assignedTeacherName || data.filamentType || data.fileCount) && (
+            <p className="mt-1.5 text-[11px] font-medium text-slate-500">
+              {data.assignedTeacherName ? `ผู้รับผิดชอบ: ${data.assignedTeacherName}` : ''}
+              {data.assignedTeacherName && data.filamentType ? ' • ' : ''}
+              {data.filamentType
+                ? `เส้นพลาสติก: ${data.filamentType}${data.filamentColor ? ` สี${data.filamentColor}` : ''}`
+                : ''}
+              {data.fileCount ? ` • แนบแล้ว ${data.fileCount} ไฟล์` : ''}
+            </p>
+          )}
         </div>
 
         <div
@@ -74,7 +89,7 @@ export function BookingConfirmationModal({
           }`}
         >
           {data.option === 'B' && data.printMode === 'teacher'
-            ? 'คุณเลือกให้ครูพิมพ์ให้ ซึ่งจะไม่การันตีว่าจะได้รับชิ้นงานตรงตามวันเวลาที่กำหนด'
+            ? 'ท่านเลือกให้ครูพิมพ์ให้ ซึ่งไม่สามารถรับรองว่าจะได้รับชิ้นงานตรงตามวันและเวลาที่กำหนด'
             : 'กรุณามาใช้งานเครื่องพิมพ์ด้วยตนเองตามวันและเวลาที่ได้รับการอนุมัติ'}
         </div>
 

@@ -45,11 +45,78 @@ function hasElapsedBusinessDays(
   return now.getTime() >= addBusinessDaysBangkok(parsed, businessDays).getTime();
 }
 
+function extractDriveFileIds(row: {
+  drive_files?: unknown;
+  drive_file_id?: string | null;
+  slicer_drive_file_id?: string | null;
+}): string[] {
+  const ids = new Set<string>();
+  if (Array.isArray(row.drive_files)) {
+    for (const item of row.drive_files) {
+      if (item && typeof item === 'object' && typeof (item as { fileId?: unknown }).fileId === 'string') {
+        const clean = (item as { fileId: string }).fileId.trim();
+        if (clean) ids.add(clean);
+      }
+    }
+  }
+  if (typeof row.drive_file_id === 'string' && row.drive_file_id.trim()) {
+    ids.add(row.drive_file_id.trim());
+  }
+  if (typeof row.slicer_drive_file_id === 'string' && row.slicer_drive_file_id.trim()) {
+    ids.add(row.slicer_drive_file_id.trim());
+  }
+  return Array.from(ids);
+}
+
 async function trashDriveFiles(fileIds: string[]): Promise<number> {
+  const uniqueIds = Array.from(new Set(fileIds.map((id) => id.trim()).filter(Boolean)));
+  if (uniqueIds.length === 0) return 0;
+
+  const clientId = Deno.env.get('GOOGLE_DRIVE_CLIENT_ID')?.trim();
+  const clientSecret = Deno.env.get('GOOGLE_DRIVE_CLIENT_SECRET')?.trim();
+  const refreshToken = Deno.env.get('GOOGLE_DRIVE_REFRESH_TOKEN')?.trim();
+
+  if (clientId && clientSecret && refreshToken) {
+    try {
+      const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          client_id: clientId,
+          client_secret: clientSecret,
+          refresh_token: refreshToken,
+          grant_type: 'refresh_token',
+        }),
+      });
+      if (tokenRes.ok) {
+        const tokenJson = (await tokenRes.json()) as { access_token?: string };
+        if (tokenJson?.access_token) {
+          let trashed = 0;
+          for (const id of uniqueIds) {
+            const res = await fetch(
+              `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(id)}?supportsAllDrives=true`,
+              {
+                method: 'PATCH',
+                headers: {
+                  Authorization: `Bearer ${tokenJson.access_token}`,
+                  'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({ trashed: true }),
+              }
+            );
+            if (res.ok) trashed += 1;
+          }
+          return trashed;
+        }
+      }
+    } catch {
+      // Fall back to Apps Script if OAuth2 token exchange fails
+    }
+  }
+
   const appsScriptUrl = Deno.env.get('GOOGLE_APPS_SCRIPT_URL')?.trim();
   const appsScriptSecret = Deno.env.get('APPS_SCRIPT_SECRET')?.trim();
-  const uniqueIds = Array.from(new Set(fileIds.map((id) => id.trim()).filter(Boolean)));
-  if (!appsScriptUrl || !appsScriptSecret || uniqueIds.length === 0) {
+  if (!appsScriptUrl || !appsScriptSecret) {
     return 0;
   }
 
@@ -133,7 +200,7 @@ Deno.serve(async (req: Request) => {
   // 1. Delete Storage & Drive files 14-30d post-completion (keep booking row)
   const { data: expiredFileRows, error: fetchFilesErr } = await supabase
     .from('bookings')
-    .select('id, file_path, slicer_image_path, drive_file_id, slicer_drive_file_id')
+    .select('id, file_path, slicer_image_path, drive_files, drive_file_id, slicer_drive_file_id')
     .eq('status', 'completed')
     .lt('completed_at', fileCutoff)
     .is('files_deleted_at', null);
@@ -152,7 +219,7 @@ Deno.serve(async (req: Request) => {
       if (!rmErr) deletedStorageFilesCount += storagePaths.length;
     }
 
-    const driveIds = [row.drive_file_id, row.slicer_drive_file_id].filter((id): id is string => Boolean(id));
+    const driveIds = extractDriveFileIds(row);
     trashedDriveFilesCount += await trashDriveFiles(driveIds);
 
     await supabase
@@ -160,6 +227,7 @@ Deno.serve(async (req: Request) => {
       .update({
         file_path: null,
         slicer_image_path: null,
+        drive_files: [],
         drive_file_id: null,
         drive_file_url: null,
         slicer_drive_file_id: null,
@@ -173,7 +241,9 @@ Deno.serve(async (req: Request) => {
   //    (mirror trigger automatically removes deleted bookings from booking_queue_public)
   const { data: rejectedRows, error: fetchRejectedErr } = await supabase
     .from('bookings')
-    .select('id, rejected_at, created_at, file_path, slicer_image_path, drive_file_id, slicer_drive_file_id')
+    .select(
+      'id, rejected_at, created_at, file_path, slicer_image_path, drive_files, drive_file_id, slicer_drive_file_id'
+    )
     .eq('status', 'rejected');
 
   if (fetchRejectedErr) {
@@ -192,8 +262,7 @@ Deno.serve(async (req: Request) => {
     expiredRejectedIds.push(row.id);
     if (row.file_path) rejectedStoragePaths.push(row.file_path);
     if (row.slicer_image_path) rejectedStoragePaths.push(row.slicer_image_path);
-    if (row.drive_file_id) rejectedDriveIds.push(row.drive_file_id);
-    if (row.slicer_drive_file_id) rejectedDriveIds.push(row.slicer_drive_file_id);
+    rejectedDriveIds.push(...extractDriveFileIds(row));
   }
 
   if (rejectedStoragePaths.length > 0) {
@@ -209,7 +278,7 @@ Deno.serve(async (req: Request) => {
   // 3. Delete booking rows older than 180 days (and any remaining Storage/Drive files)
   const { data: oldRows, error: fetchOldErr } = await supabase
     .from('bookings')
-    .select('id, file_path, slicer_image_path, drive_file_id, slicer_drive_file_id')
+    .select('id, file_path, slicer_image_path, drive_files, drive_file_id, slicer_drive_file_id')
     .lt('created_at', rowCutoff);
 
   if (fetchOldErr) {
@@ -224,8 +293,7 @@ Deno.serve(async (req: Request) => {
     oldIds.push(row.id);
     if (row.file_path) oldStoragePaths.push(row.file_path);
     if (row.slicer_image_path) oldStoragePaths.push(row.slicer_image_path);
-    if (row.drive_file_id) oldDriveIds.push(row.drive_file_id);
-    if (row.slicer_drive_file_id) oldDriveIds.push(row.slicer_drive_file_id);
+    oldDriveIds.push(...extractDriveFileIds(row));
   }
 
   if (oldStoragePaths.length > 0) {

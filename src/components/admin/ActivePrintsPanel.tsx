@@ -1,7 +1,15 @@
 import { useMemo, useState } from 'react';
 import { formatThaiDateTime } from '../../lib/schedule';
+import { getBookingDriveFiles } from '../../lib/storage';
 import type { Booking, Printer, PrinterStatus } from '../../types/database';
-import { CalendarIcon, CheckCircleIcon, PrinterIcon, SlicerLayersIcon } from '../icons/SvgIcons';
+import {
+  CalendarIcon,
+  CheckCircleIcon,
+  DownloadIcon,
+  ImagePreviewIcon,
+  PrinterIcon,
+  SlicerLayersIcon,
+} from '../icons/SvgIcons';
 import { ConfirmModal } from '../ui/ConfirmModal';
 import { VerifyPickupModal } from './VerifyPickupModal';
 import {
@@ -124,44 +132,87 @@ export function ActivePrintsPanel({
             ไม่มีคิวที่กำลังพิมพ์
           </div>
         ) : (
-          approved.map((b) => (
-            <div
-              key={b.id}
-              className="lab-card lab-card-hover flex flex-col justify-between gap-3.5 rounded-2xl p-4 sm:flex-row sm:items-center"
-            >
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <p className="num-tabular text-sm font-bold text-slate-900">
-                    เครื่องที่ {b.printer_id} • {b.project_title}
-                  </p>
-                  <span
-                    className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
-                      b.option === 'B' && b.print_mode === 'teacher'
-                        ? 'border-amber-200 bg-amber-50 text-amber-800'
-                        : 'border-sky-200 bg-sky-50 text-sky-700'
-                    }`}
-                  >
-                    {b.option === 'B' && b.print_mode === 'teacher' ? 'ให้ครูพิมพ์ให้' : 'มาพิมพ์เอง'}
-                  </span>
-                </div>
-                <p className="num-tabular mt-0.5 text-xs text-slate-600">
-                  {b.student_name} • {b.student_class} • {formatThaiDateTime(b.start_time)} –{' '}
-                  {formatThaiDateTime(b.end_time)}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setVerifyError(null);
-                  setCompleting(b);
-                }}
-                className="group inline-flex min-h-[44px] w-full shrink-0 items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2 text-xs font-semibold text-emerald-700 transition hover:border-emerald-300 hover:bg-emerald-100 sm:w-auto"
+          approved.map((b) => {
+            const attachedFiles = getBookingDriveFiles(b);
+            const modeLabel = b.option === 'A' ? 'ทราบเวลาพิมพ์' : 'ประเมินเวลาพิมพ์';
+
+            return (
+              <div
+                key={b.id}
+                className="lab-card lab-card-hover flex flex-col justify-between gap-3.5 rounded-2xl p-4 sm:flex-row sm:items-center"
               >
-                <CheckCircleIcon className="h-4 w-4" />
-                <span>ปิดงาน</span>
-              </button>
-            </div>
-          ))
+                <div className="min-w-0 space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="num-tabular text-sm font-bold text-slate-900">
+                      เครื่องที่ {b.printer_id} • {b.project_title}
+                    </p>
+                    <span className="rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-700">
+                      {modeLabel}
+                    </span>
+                    <span
+                      className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+                        b.option === 'B' && b.print_mode === 'teacher'
+                          ? 'border-amber-200 bg-amber-50 text-amber-800'
+                          : 'border-sky-200 bg-sky-50 text-sky-700'
+                      }`}
+                    >
+                      {b.option === 'B' && b.print_mode === 'teacher' ? 'ให้ครูพิมพ์ให้' : 'มาพิมพ์ด้วยตนเอง'}
+                    </span>
+                    {b.filament_type && (
+                      <span className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-semibold text-slate-700">
+                        {b.filament_type}
+                        {b.filament_color ? ` สี${b.filament_color}` : ''}
+                      </span>
+                    )}
+                  </div>
+
+                  <p className="num-tabular text-xs text-slate-600">
+                    {b.student_name} • {b.student_class} • {formatThaiDateTime(b.start_time)} –{' '}
+                    {formatThaiDateTime(b.end_time)}
+                  </p>
+
+                  {b.assigned_teacher_name && (
+                    <p className="text-xs font-medium text-blue-700">
+                      ครูผู้รับผิดชอบ: {b.assigned_teacher_name}
+                    </p>
+                  )}
+
+                  {attachedFiles.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 pt-0.5">
+                      {attachedFiles.map((fileItem, idx) => (
+                        <a
+                          key={`${fileItem.fileUrl}-${idx}`}
+                          href={fileItem.fileUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="lab-btn-secondary inline-flex min-h-[34px] items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold"
+                        >
+                          {fileItem.kind === 'slicer' ? (
+                            <ImagePreviewIcon className="h-3.5 w-3.5 text-blue-600" />
+                          ) : (
+                            <DownloadIcon className="h-3.5 w-3.5 text-blue-600" />
+                          )}
+                          <span className="max-w-[160px] truncate">{fileItem.fileName}</span>
+                        </a>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setVerifyError(null);
+                    setCompleting(b);
+                  }}
+                  className="group inline-flex min-h-[44px] w-full shrink-0 items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2 text-xs font-semibold text-emerald-700 transition hover:border-emerald-300 hover:bg-emerald-100 sm:w-auto"
+                >
+                  <CheckCircleIcon className="h-4 w-4" />
+                  <span>ปิดงาน</span>
+                </button>
+              </div>
+            );
+          })
         )}
       </div>
 

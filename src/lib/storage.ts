@@ -1,10 +1,16 @@
 import { SUPABASE_ANON_KEY, SUPABASE_URL, supabase } from './supabase';
-import type { BookingOption } from '../types/database';
+import type {
+  Booking,
+  BookingOption,
+  DriveFileItem,
+  DriveFileKind,
+} from '../types/database';
 
 const LEGACY_BUCKET = '3d-models';
-export const MAX_UPLOAD_FILE_SIZE_BYTES = 25 * 1024 * 1024; // 25 MB
+export const MAX_UPLOAD_FILE_SIZE_BYTES = 50 * 1024 * 1024; // 50 MB per file (Google Drive Resumable Upload)
+export const MAX_FILES_PER_BOOKING = 10;
 export const ALLOWED_SLICER_IMAGE_EXTS = ['png', 'jpg', 'jpeg', 'webp'] as const;
-export const UPLOAD_TIMEOUT_MS = 120_000; // 120 seconds for slower mobile networks
+export const UPLOAD_TIMEOUT_MS = 180_000; // 180 seconds per large file upload on mobile networks
 
 export const BOOKING_PROGRESS_RANGES = {
   PREPARE_END: 15,
@@ -19,11 +25,17 @@ export interface DriveUploadMetadata {
   studentName: string;
   classroom: string;
   projectTitle: string;
+  option: BookingOption;
+  fileIndex?: number;
 }
 
 export interface DriveUploadResult {
   fileId: string;
   fileUrl: string;
+  fileName: string;
+  sizeBytes: number;
+  kind: DriveFileKind;
+  mimeType?: string;
   rollbackToken?: string;
 }
 
@@ -39,6 +51,14 @@ export interface DriveUploadOptions {
   signal?: AbortSignal;
   timeoutMs?: number;
   accessToken?: string;
+}
+
+export interface SendEstimateEmailPayload {
+  bookingId: string;
+  estimatedMinutes: number;
+  printDate: string;
+  pickupDate: string;
+  note?: string;
 }
 
 export function mapUploadBytesToProgress(
@@ -88,21 +108,85 @@ export function sanitizeFileSegment(value: string, fallback = 'item'): string {
   return cleaned || fallback;
 }
 
+/**
+ * Formats Google Drive file names strictly as {student_name}_{classroom}_{project_title}_{index}.{ext}
+ * while converting classroom slashes (e.g. m5/1) into hyphens.
+ */
 export function formatDriveFileName(
   studentName: string,
   classroom: string,
   projectTitle: string,
-  ext: string
+  ext: string,
+  fileIndex = 1
 ): string {
   const safeStudent = sanitizeFileSegment(studentName, 'student');
   const safeClass = sanitizeFileSegment(classroom, 'class');
   const safeProject = sanitizeFileSegment(projectTitle, 'model');
   const safeExt = ext.toLowerCase().replace(/[^a-z0-9]/g, '') || 'bin';
-  return `${safeStudent}_${safeClass}_${safeProject}.${safeExt}`;
+  const safeIndex = Number.isFinite(fileIndex) && fileIndex >= 1 ? Math.floor(fileIndex) : 1;
+  return `${safeStudent}_${safeClass}_${safeProject}_${safeIndex}.${safeExt}`;
+}
+
+export function getBookingDriveFiles(
+  booking: Pick<
+    Booking,
+    'drive_files' | 'drive_file_url' | 'drive_file_id' | 'slicer_drive_url' | 'slicer_drive_file_id'
+  >
+): DriveFileItem[] {
+  const files: DriveFileItem[] = [];
+  const seenUrls = new Set<string>();
+
+  if (Array.isArray(booking.drive_files)) {
+    for (const item of booking.drive_files) {
+      if (!item || typeof item !== 'object') continue;
+      const fileUrl = typeof item.fileUrl === 'string' ? item.fileUrl.trim() : '';
+      const fileId = typeof item.fileId === 'string' ? item.fileId.trim() : '';
+      if (!fileUrl) continue;
+      if (seenUrls.has(fileUrl)) continue;
+      seenUrls.add(fileUrl);
+      files.push({
+        fileId,
+        fileUrl,
+        fileName:
+          typeof item.fileName === 'string' && item.fileName.trim()
+            ? item.fileName.trim()
+            : item.kind === 'slicer'
+              ? 'ภาพ Slicer'
+              : `ไฟล์ชิ้นงาน ${files.length + 1}`,
+        sizeBytes: typeof item.sizeBytes === 'number' && Number.isFinite(item.sizeBytes) ? item.sizeBytes : 0,
+        kind: item.kind === 'slicer' ? 'slicer' : 'model',
+        mimeType: typeof item.mimeType === 'string' ? item.mimeType : undefined,
+      });
+    }
+  }
+
+  if (booking.slicer_drive_url && !seenUrls.has(booking.slicer_drive_url)) {
+    seenUrls.add(booking.slicer_drive_url);
+    files.push({
+      fileId: booking.slicer_drive_file_id ?? '',
+      fileUrl: booking.slicer_drive_url,
+      fileName: 'ภาพหน้าจอ Slicer',
+      sizeBytes: 0,
+      kind: 'slicer',
+    });
+  }
+
+  if (booking.drive_file_url && !seenUrls.has(booking.drive_file_url)) {
+    seenUrls.add(booking.drive_file_url);
+    files.push({
+      fileId: booking.drive_file_id ?? '',
+      fileUrl: booking.drive_file_url,
+      fileName: 'ไฟล์โมเดล 3 มิติ',
+      sizeBytes: 0,
+      kind: 'model',
+    });
+  }
+
+  return files;
 }
 
 export function validateSingleBookingFile(
-  kind: 'model' | 'slicer',
+  kind: DriveFileKind,
   option: BookingOption,
   file: File
 ): string | null {
@@ -112,8 +196,8 @@ export function validateSingleBookingFile(
 
   if (file.size > MAX_UPLOAD_FILE_SIZE_BYTES) {
     return kind === 'slicer'
-      ? 'ขนาดไฟล์ภาพ Slicer ต้องไม่เกิน 25 MB'
-      : 'ขนาดไฟล์ต้องไม่เกิน 25 MB';
+      ? 'ขนาดไฟล์ภาพ Slicer ต้องไม่เกิน 50 MB'
+      : 'ขนาดไฟล์ต้องไม่เกิน 50 MB';
   }
 
   const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
@@ -126,10 +210,10 @@ export function validateSingleBookingFile(
 
   if (option === 'A') {
     if (!['stl', 'gcode'].includes(ext)) {
-      return 'แบบ A รองรับเฉพาะไฟล์ .stl หรือ .gcode';
+      return 'โหมดทราบเวลาพิมพ์รองรับเฉพาะไฟล์ .stl หรือ .gcode';
     }
   } else if (ext !== 'stl') {
-    return 'แบบ B รองรับเฉพาะไฟล์ .stl เท่านั้น';
+    return 'โหมดประเมินเวลาพิมพ์รองรับเฉพาะไฟล์ .stl เท่านั้น';
   }
 
   return null;
@@ -137,51 +221,53 @@ export function validateSingleBookingFile(
 
 export function validateBookingFiles(
   option: BookingOption,
-  modelFile: File | null,
+  modelInput: File | File[] | null,
   slicerImage: File | null,
   estimatedMinutes: number | null
 ): string | null {
-  if (option === 'A') {
-    if (modelFile) {
-      const modelError = validateSingleBookingFile('model', option, modelFile);
-      if (modelError) {
-        return modelError;
-      }
+  const modelFiles = Array.isArray(modelInput)
+    ? modelInput
+    : modelInput
+      ? [modelInput]
+      : [];
+
+  const totalFiles = modelFiles.length + (slicerImage ? 1 : 0);
+  if (totalFiles > MAX_FILES_PER_BOOKING) {
+    return `สามารถแนบไฟล์ได้สูงสุด ${MAX_FILES_PER_BOOKING} ไฟล์ต่อคำขอ`;
+  }
+
+  for (const modelFile of modelFiles) {
+    const modelError = validateSingleBookingFile('model', option, modelFile);
+    if (modelError) {
+      return modelError;
     }
+  }
+
+  if (option === 'A') {
     if (!slicerImage) {
-      return 'แบบ A ต้องอัปโหลดภาพหน้าจอโปรแกรม Slicer ด้วย';
+      return 'โหมดทราบเวลาพิมพ์ต้องอัปโหลดภาพหน้าจอโปรแกรม Slicer ด้วย';
     }
     const slicerError = validateSingleBookingFile('slicer', option, slicerImage);
     if (slicerError) {
       return slicerError;
     }
     if (!estimatedMinutes || estimatedMinutes <= 0) {
-      return 'แบบ A ต้องระบุเวลาพิมพ์เป็นนาที';
+      return 'โหมดทราบเวลาพิมพ์ต้องระบุเวลาพิมพ์เป็นนาที';
     }
     return null;
   }
 
-  if (!modelFile) {
-    return 'กรุณาอัปโหลดไฟล์โมเดล 3 มิติ';
+  if (modelFiles.length === 0) {
+    return 'โหมดประเมินเวลาพิมพ์ต้องอัปโหลดไฟล์ .stl อย่างน้อย 1 ไฟล์';
   }
 
-  return validateSingleBookingFile('model', option, modelFile);
+  return null;
 }
 
-function parseUploadJsonResponse(rawText: string): {
-  fileId?: string;
-  fileUrl?: string;
-  rollbackToken?: string;
-  error?: string;
-} | null {
+function parseJsonSafe<T>(rawText: string): T | null {
   if (!rawText) return null;
   try {
-    return JSON.parse(rawText) as {
-      fileId?: string;
-      fileUrl?: string;
-      rollbackToken?: string;
-      error?: string;
-    };
+    return JSON.parse(rawText) as T;
   } catch {
     return null;
   }
@@ -224,14 +310,12 @@ export async function getFreshUploadAccessToken(): Promise<string> {
     throw new SessionExpiredError();
   }
 
-  // Verify the session is still alive on Supabase Auth (catches revoked/deleted sessions like session_not_found
-  // BEFORE streaming megabytes to upload-to-drive).
+  // Verify the session is still alive on Supabase Auth before initializing Google Drive upload.
   const { data: userCheck, error: userCheckErr } = await supabase.auth.getUser(token);
   if (!userCheckErr && userCheck?.user) {
     return token;
   }
 
-  // Attempt one session refresh if the current access token was rejected by GoTrue
   const { data: retryRefresh } = await supabase.auth.refreshSession();
   token = retryRefresh.session?.access_token?.trim();
   if (token) {
@@ -244,24 +328,86 @@ export async function getFreshUploadAccessToken(): Promise<string> {
   throw new SessionExpiredError();
 }
 
-function executeUploadXhr(
-  fileBlob: Blob,
-  fileName: string,
-  kind: 'model' | 'slicer',
-  metadata: DriveUploadMetadata,
+function inferMimeType(file: File): string {
+  if (file.type && file.type.trim()) return file.type.trim();
+  const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
+  if (ext === 'png') return 'image/png';
+  if (ext === 'jpg' || ext === 'jpeg') return 'image/jpeg';
+  if (ext === 'webp') return 'image/webp';
+  return 'application/octet-stream';
+}
+
+async function callInitDriveUploadEndpoint(
+  payload: Record<string, unknown>,
   accessToken: string,
+  signal?: AbortSignal
+): Promise<{
+  uploadUrl?: string;
+  fileName?: string;
+  mimeType?: string;
+  fileId?: string;
+  fileUrl?: string;
+  rollbackToken?: string;
+}> {
+  const endpoint = `${SUPABASE_URL}/functions/v1/init-drive-upload`;
+  let res: Response;
+  try {
+    res = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${accessToken}`,
+        apikey: SUPABASE_ANON_KEY,
+      },
+      body: JSON.stringify(payload),
+      signal,
+    });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new Error('ยกเลิกการอัปโหลดไฟล์แล้ว');
+    }
+    throw new Error('ไม่สามารถเชื่อมต่อระบบเตรียมอัปโหลด Google Drive ได้ กรุณาลองใหม่อีกครั้ง');
+  }
+
+  const rawText = await res.text();
+  const parsed = parseJsonSafe<{
+    uploadUrl?: string;
+    fileName?: string;
+    mimeType?: string;
+    fileId?: string;
+    fileUrl?: string;
+    rollbackToken?: string;
+    error?: string;
+  }>(rawText);
+
+  if (!res.ok) {
+    if (parsed?.error) {
+      throw new Error(`อัปโหลดไม่สำเร็จ HTTP ${res.status}: ${parsed.error}`);
+    }
+    if (res.status === 401) {
+      throw new SessionExpiredError();
+    }
+    if (res.status === 413) {
+      throw new Error('อัปโหลดไม่สำเร็จ HTTP 413: ขนาดไฟล์ต้องไม่เกิน 50 MB');
+    }
+    const rawSnippet = rawText.replace(/\s+/g, ' ').trim().slice(0, 140);
+    throw new Error(
+      rawSnippet
+        ? `อัปโหลดไม่สำเร็จ HTTP ${res.status}: ${rawSnippet}`
+        : `อัปโหลดไม่สำเร็จ รหัส HTTP ${res.status}`
+    );
+  }
+
+  return parsed ?? {};
+}
+
+function executeResumablePutXhr(
+  uploadUrl: string,
+  fileBlob: Blob,
+  mimeType: string,
   options?: DriveUploadOptions
-): Promise<DriveUploadResult> {
-  const formData = new FormData();
-  formData.append('file', fileBlob, fileName);
-  formData.append('kind', kind);
-  formData.append('student_name', metadata.studentName.trim());
-  formData.append('classroom', metadata.classroom.trim());
-  formData.append('project_title', metadata.projectTitle.trim());
-
-  const endpoint = `${SUPABASE_URL}/functions/v1/upload-to-drive`;
-
-  return new Promise<DriveUploadResult>((resolve, reject) => {
+): Promise<{ driveFileId: string }> {
+  return new Promise<{ driveFileId: string }>((resolve, reject) => {
     if (options?.signal?.aborted) {
       reject(new Error('ยกเลิกการอัปโหลดไฟล์แล้ว'));
       return;
@@ -285,11 +431,11 @@ function executeUploadXhr(
       reject(err);
     };
 
-    const succeed = (result: DriveUploadResult) => {
+    const succeed = (driveFileId: string) => {
       if (settled) return;
       settled = true;
       cleanup();
-      resolve(result);
+      resolve({ driveFileId });
     };
 
     const handleAbortSignal = () => {
@@ -300,12 +446,10 @@ function executeUploadXhr(
       options.signal.addEventListener('abort', handleAbortSignal, { once: true });
     }
 
-    xhr.open('POST', endpoint, true);
+    xhr.open('PUT', uploadUrl, true);
     xhr.timeout = options?.timeoutMs ?? UPLOAD_TIMEOUT_MS;
     xhr.responseType = 'text';
-    // Explicitly include required Supabase headers; never set Content-Type manually for FormData
-    xhr.setRequestHeader('Authorization', `Bearer ${accessToken}`);
-    xhr.setRequestHeader('apikey', SUPABASE_ANON_KEY);
+    xhr.setRequestHeader('Content-Type', mimeType || 'application/octet-stream');
 
     xhr.upload.onprogress = (event: ProgressEvent) => {
       const total = event.lengthComputable && event.total > 0 ? event.total : lastKnownTotal;
@@ -338,54 +482,32 @@ function executeUploadXhr(
       }
 
       const rawText = typeof xhr.responseText === 'string' ? xhr.responseText : '';
-      const result = parseUploadJsonResponse(rawText);
+      const parsed = parseJsonSafe<{ id?: string; error?: { message?: string } | string }>(rawText);
 
       if (xhr.status < 200 || xhr.status >= 300) {
-        if (result?.error) {
-          fail(new Error(`อัปโหลดไม่สำเร็จ HTTP ${xhr.status}: ${result.error}`));
+        const googleErr =
+          typeof parsed?.error === 'object' ? parsed.error?.message : parsed?.error;
+        if (googleErr) {
+          fail(new Error(`อัปโหลดไปยัง Google Drive ไม่สำเร็จ HTTP ${xhr.status}: ${googleErr}`));
           return;
         }
-        if (xhr.status === 413) {
-          fail(new Error('อัปโหลดไม่สำเร็จ HTTP 413: ขนาดไฟล์ต้องไม่เกิน 25 MB'));
-          return;
-        }
-        if (xhr.status === 401) {
-          fail(new Error('อัปโหลดไม่สำเร็จ HTTP 401: เซสชันหมดอายุ กรุณาเข้าสู่ระบบใหม่'));
-          return;
-        }
-        const rawSnippet = rawText.replace(/\s+/g, ' ').trim().slice(0, 140);
-        fail(
-          new Error(
-            rawSnippet
-              ? `อัปโหลดไม่สำเร็จ HTTP ${xhr.status}: ${rawSnippet}`
-              : `อัปโหลดไม่สำเร็จ รหัส HTTP ${xhr.status}`
-          )
-        );
+        fail(new Error(`อัปโหลดไปยัง Google Drive ไม่สำเร็จ รหัส HTTP ${xhr.status}`));
         return;
       }
 
-      if (!result?.fileId || !result?.fileUrl) {
-        fail(
-          new Error(
-            result?.error
-              ? `อัปโหลดไม่สำเร็จ: ${result.error}`
-              : 'อัปโหลดไม่สำเร็จ: ไม่ได้รับข้อมูลไฟล์จาก Google Drive'
-          )
-        );
+      const driveFileId = parsed?.id?.trim();
+      if (!driveFileId) {
+        fail(new Error('อัปโหลดไม่สำเร็จ: ไม่ได้รับรหัสไฟล์จาก Google Drive'));
         return;
       }
 
-      succeed({
-        fileId: result.fileId,
-        fileUrl: result.fileUrl,
-        rollbackToken: result.rollbackToken,
-      });
+      succeed(driveFileId);
     };
 
     xhr.onerror = () => {
       fail(
         new XhrNetworkUploadError(
-          `อัปโหลดไม่สำเร็จ: ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ได้ สถานะ ${xhr.status} กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองใหม่`,
+          `อัปโหลดไม่สำเร็จ: ไม่สามารถส่งไฟล์ไปยัง Google Drive ได้ สถานะ ${xhr.status} กรุณาตรวจสอบอินเทอร์เน็ตแล้วลองใหม่`,
           xhr.status
         )
       );
@@ -400,7 +522,7 @@ function executeUploadXhr(
     };
 
     try {
-      xhr.send(formData);
+      xhr.send(fileBlob);
     } catch (err) {
       const detail = err instanceof Error ? err.message : '';
       fail(
@@ -414,24 +536,69 @@ function executeUploadXhr(
   });
 }
 
+/**
+ * Uploads a single file (up to 50 MB) directly to Google Drive via Resumable Upload:
+ * 1. Request pre-authenticated resumable session URL from `init-drive-upload` Edge Function
+ * 2. Stream bytes directly from browser to Google Drive with `XMLHttpRequest` progress
+ * 3. Finalize file sharing permissions & sign rollback token
+ */
 export async function uploadBookingFileToDrive(
   file: File,
-  kind: 'model' | 'slicer',
+  kind: DriveFileKind,
   metadata: DriveUploadMetadata,
   options?: DriveUploadOptions
 ): Promise<DriveUploadResult> {
+  if (file.size <= 0) {
+    throw new Error(kind === 'slicer' ? 'ภาพ Slicer ที่เลือกไม่มีข้อมูล' : 'ไฟล์โมเดลที่เลือกไม่มีข้อมูล');
+  }
   if (file.size > MAX_UPLOAD_FILE_SIZE_BYTES) {
-    throw new Error('ขนาดไฟล์ต้องไม่เกิน 25 MB');
+    throw new Error('ขนาดไฟล์ต้องไม่เกิน 50 MB');
   }
 
   const accessToken = options?.accessToken?.trim() || (await getFreshUploadAccessToken());
+  const requestedMime = inferMimeType(file);
+  const fileIndex = metadata.fileIndex ?? 1;
 
+  const initData = await callInitDriveUploadEndpoint(
+    {
+      action: 'init',
+      kind,
+      option: metadata.option,
+      studentName: metadata.studentName.trim(),
+      classroom: metadata.classroom.trim(),
+      projectTitle: metadata.projectTitle.trim(),
+      originalFileName: file.name,
+      mimeType: requestedMime,
+      sizeBytes: file.size,
+      fileIndex,
+    },
+    accessToken,
+    options?.signal
+  );
+
+  const uploadUrl = initData.uploadUrl?.trim();
+  const resolvedMime = initData.mimeType?.trim() || requestedMime;
+  const resolvedFileName =
+    initData.fileName?.trim() ||
+    formatDriveFileName(
+      metadata.studentName,
+      metadata.classroom,
+      metadata.projectTitle,
+      file.name.split('.').pop() ?? 'bin',
+      fileIndex
+    );
+
+  if (!uploadUrl) {
+    throw new Error('อัปโหลดไม่สำเร็จ: ไม่ได้รับลิงก์ Resumable Upload จาก Google Drive');
+  }
+
+  let driveFileId: string;
   try {
-    return await executeUploadXhr(file, file.name, kind, metadata, accessToken, options);
+    const putResult = await executeResumablePutXhr(uploadUrl, file, resolvedMime, options);
+    driveFileId = putResult.driveFileId;
   } catch (err) {
-    // Android Chromium/WebView often aborts direct FormData(File) uploads from content:// URIs
-    // with net::ERR_UPLOAD_FILE_CHANGED (xhr.onerror, status=0) immediately after OPTIONS preflight.
-    // Retry once using an in-memory Blob copy (bounded to <= 25 MB) so the POST body streams cleanly.
+    // Android Chromium/WebView often aborts direct File XHR streams from content:// URIs with status 0.
+    // Retry once by reading the file into an in-memory Blob (safe up to 50 MB) against a fresh session URL.
     if (
       err instanceof XhrNetworkUploadError &&
       err.status === 0 &&
@@ -441,7 +608,7 @@ export async function uploadBookingFileToDrive(
       let safeBlob: Blob;
       try {
         const buffer = await file.arrayBuffer();
-        safeBlob = new Blob([buffer], { type: file.type || 'application/octet-stream' });
+        safeBlob = new Blob([buffer], { type: resolvedMime });
       } catch (readErr) {
         const reason = readErr instanceof Error ? readErr.name : '';
         throw new Error(
@@ -451,11 +618,57 @@ export async function uploadBookingFileToDrive(
         );
       }
 
-      return executeUploadXhr(safeBlob, file.name, kind, metadata, accessToken, options);
-    }
+      const retryInit = await callInitDriveUploadEndpoint(
+        {
+          action: 'init',
+          kind,
+          option: metadata.option,
+          studentName: metadata.studentName.trim(),
+          classroom: metadata.classroom.trim(),
+          projectTitle: metadata.projectTitle.trim(),
+          originalFileName: file.name,
+          mimeType: resolvedMime,
+          sizeBytes: safeBlob.size,
+          fileIndex,
+        },
+        accessToken,
+        options?.signal
+      );
 
-    throw err;
+      if (!retryInit.uploadUrl) {
+        throw new Error('อัปโหลดไม่สำเร็จ: ไม่ได้รับลิงก์ Resumable Upload จาก Google Drive');
+      }
+
+      const retryPut = await executeResumablePutXhr(
+        retryInit.uploadUrl,
+        safeBlob,
+        retryInit.mimeType?.trim() || resolvedMime,
+        options
+      );
+      driveFileId = retryPut.driveFileId;
+    } else {
+      throw err;
+    }
   }
+
+  const finalData = await callInitDriveUploadEndpoint(
+    {
+      action: 'finalize',
+      fileId: driveFileId,
+    },
+    accessToken,
+    options?.signal
+  );
+
+  return {
+    fileId: finalData.fileId?.trim() || driveFileId,
+    fileUrl: finalData.fileUrl?.trim() || `https://drive.google.com/file/d/${driveFileId}/view`,
+    fileName: resolvedFileName,
+    sizeBytes: file.size,
+    kind,
+    mimeType: resolvedMime,
+    rollbackToken: finalData.rollbackToken,
+  };
 }
 
 /**
@@ -522,4 +735,42 @@ export async function sendBookingConfirmationEmail(bookingId: string): Promise<b
   if (error) return false;
   const result = data as { ok?: boolean } | null;
   return Boolean(result?.ok);
+}
+
+export async function sendEstimateNotificationEmail(
+  payload: SendEstimateEmailPayload
+): Promise<{ to?: string; estimateSentAt?: string }> {
+  const { data, error } = await supabase.functions.invoke('send-estimate-email', {
+    body: payload,
+  });
+
+  if (error) {
+    let serverMessage: string | null = null;
+    try {
+      const ctx = (error as { context?: Response }).context;
+      if (ctx && typeof ctx.json === 'function') {
+        const errBody = (await ctx.json()) as { error?: string };
+        if (errBody?.error) serverMessage = errBody.error;
+      }
+    } catch {
+      // ignore body parsing failure
+    }
+    throw new Error(serverMessage ?? `ส่งอีเมลแจ้งผลประเมินเวลาไม่สำเร็จ: ${error.message}`);
+  }
+
+  const result = data as {
+    ok?: boolean;
+    error?: string;
+    to?: string;
+    estimateSentAt?: string;
+  } | null;
+
+  if (!result?.ok) {
+    throw new Error(result?.error ?? 'ส่งอีเมลแจ้งผลประเมินเวลาไม่สำเร็จ');
+  }
+
+  return {
+    to: result.to,
+    estimateSentAt: result.estimateSentAt,
+  };
 }

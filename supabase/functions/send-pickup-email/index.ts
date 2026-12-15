@@ -116,13 +116,13 @@ Deno.serve(async (req: Request) => {
   const scheduleText = `${formatThaiDateTime(booking.start_time)} – ${formatThaiDateTime(booking.end_time)}`;
   const isTeacherPrint = booking.option === 'B' && booking.print_mode === 'teacher';
   const printModeLabel = isTeacherPrint
-    ? 'ให้ครูพิมพ์ให้ • ไม่การันตีตามวันเวลาที่กำหนด'
+    ? 'ให้ครูพิมพ์ให้ • ไม่รับรองเวลาเสร็จตามกำหนด'
     : 'มาพิมพ์ด้วยตนเองตามวันเวลาที่จอง';
 
   const textBody = [
     `สวัสดี ${booking.student_name}`,
     '',
-    'คำขอจองคิวพิมพ์ 3 มิติของคุณได้รับการอนุมัติแล้ว',
+    'คำขอจองคิวพิมพ์ 3 มิติของท่านได้รับการอนุมัติแล้ว',
     `ชิ้นงาน: ${booking.project_title}`,
     `การดำเนินการพิมพ์: ${printModeLabel}`,
     `เครื่องพิมพ์: เครื่องที่ ${booking.printer_id ?? '-'}`,
@@ -130,7 +130,7 @@ Deno.serve(async (req: Request) => {
     '',
     `รหัสยืนยันรับชิ้นงาน: ${booking.pickup_code}`,
     isTeacherPrint
-      ? 'กรณีให้ครูพิมพ์ให้ จะไม่การันตีว่าจะได้รับชิ้นงานตรงตามวันเวลาที่กำหนด กรุณาแสดงรหัสนี้ต่อครูผู้ดูแลเมื่อมารับชิ้นงาน'
+      ? 'กรณีให้ครูพิมพ์ให้ ระบบไม่สามารถรับรองว่าจะได้รับชิ้นงานตรงตามวันและเวลาที่กำหนด กรุณาแสดงรหัสนี้ต่อครูผู้ดูแลเมื่อมารับชิ้นงาน'
       : 'กรุณามาใช้เครื่องพิมพ์ด้วยตนเองตามวันเวลาที่กำหนด และแสดงรหัสนี้ต่อครูผู้ดูแลเมื่อรับชิ้นงานเพื่อปิดงาน',
     '',
     'Votech 3D',
@@ -140,7 +140,7 @@ Deno.serve(async (req: Request) => {
     <div style="font-family: 'Google Sans', 'Noto Sans Thai', Arial, sans-serif; max-width: 520px; margin: 0 auto; padding: 24px; background: #f8fafc; border-radius: 16px; color: #0f172a;">
       <div style="background: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px; padding: 24px;">
         <h2 style="margin: 0 0 8px; font-size: 20px; color: #1d4ed8;">Votech 3D</h2>
-        <p style="margin: 0 0 16px; font-size: 14px; color: #334155;">สวัสดี <strong>${escapeHtml(booking.student_name)}</strong> คำขอจองคิวพิมพ์ 3 มิติของคุณได้รับการอนุมัติแล้ว</p>
+        <p style="margin: 0 0 16px; font-size: 14px; color: #334155;">สวัสดี <strong>${escapeHtml(booking.student_name)}</strong> คำขอจองคิวพิมพ์ 3 มิติของท่านได้รับการอนุมัติแล้ว</p>
         <div style="background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 12px; padding: 16px; text-align: center; margin: 16px 0;">
           <div style="font-size: 12px; color: #1e40af; font-weight: 600;">รหัสยืนยันรับชิ้นงาน</div>
           <div style="font-size: 28px; font-weight: 800; letter-spacing: 0.08em; color: #1d4ed8; margin-top: 4px;">${escapeHtml(booking.pickup_code)}</div>
@@ -153,8 +153,8 @@ Deno.serve(async (req: Request) => {
         </table>
         <p style="margin: 16px 0 0; font-size: 12px; color: #64748b;">${
           isTeacherPrint
-            ? 'กรณีให้ครูพิมพ์ให้ จะไม่การันตีว่าจะได้รับชิ้นงานตรงตามวันเวลาที่กำหนด กรุณาแสดงรหัสนี้ต่อครูผู้ดูแลเมื่อมารับชิ้นงาน'
-            : 'กรุณามาใช้เครื่องพิมพ์ด้วยตนเองตามวันเวลาที่กำหนด และแสดงรหัสนี้ต่อครูผู้ดูแลเมื่อรับชิ้นงานเพื่อปิดงาน'
+            ? 'กรณีให้ครูพิมพ์ให้ ระบบไม่สามารถรับรองว่าจะได้รับชิ้นงานตรงตามวันและเวลาที่กำหนด กรุณาแสดงรหัสนี้ต่อครูผู้ดูแลเมื่อมารับชิ้นงาน'
+            : 'กรุณามาใช้เครื่องพิมพ์ด้วยตนเองตามวันและเวลาที่กำหนด และแสดงรหัสนี้ต่อครูผู้ดูแลเมื่อรับชิ้นงานเพื่อปิดงาน'
         }</p>
       </div>
     </div>

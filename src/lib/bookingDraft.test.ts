@@ -59,7 +59,10 @@ describe('bookingDraft sessionStorage helpers', () => {
       projectTitle: 'เคสเซ็นเซอร์',
       requestedDate: '2026-12-18',
       estimatedMinutes: '',
-      notes: 'สีน้ำเงิน',
+      assignedTeacherEmail: 'teacher@psuwit.ac.th',
+      filamentType: 'PLA',
+      filamentColor: 'ดำ',
+      notes: 'สีดำ',
     });
 
     expect(loadBookingDraft('2026-12-14')).toEqual({
@@ -70,7 +73,10 @@ describe('bookingDraft sessionStorage helpers', () => {
       projectTitle: 'เคสเซ็นเซอร์',
       requestedDate: '2026-12-18',
       estimatedMinutes: '',
-      notes: 'สีน้ำเงิน',
+      assignedTeacherEmail: 'teacher@psuwit.ac.th',
+      filamentType: 'PLA',
+      filamentColor: 'ดำ',
+      notes: 'สีดำ',
     });
 
     clearBookingDraft();

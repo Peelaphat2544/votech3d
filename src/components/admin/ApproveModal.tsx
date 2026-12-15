@@ -100,8 +100,18 @@ export function ApproveModal({ booking, printers, onClose, onConfirm }: ApproveM
         <div>
           <h3 className="font-display-tight text-lg font-bold text-slate-900">อนุมัติคิว: {booking.project_title}</h3>
           <p className="mt-0.5 text-xs font-medium text-slate-500">
-            {booking.student_name} • {booking.student_class} • แบบ {booking.option}
+            {booking.student_name} • {booking.student_class} •{' '}
+            {booking.option === 'A' ? 'ทราบเวลาพิมพ์' : 'ประเมินเวลาพิมพ์'}
           </p>
+          {(booking.assigned_teacher_name || booking.filament_type) && (
+            <p className="mt-1 text-xs font-medium text-slate-600">
+              {booking.assigned_teacher_name ? `ผู้รับผิดชอบ: ${booking.assigned_teacher_name}` : ''}
+              {booking.assigned_teacher_name && booking.filament_type ? ' • ' : ''}
+              {booking.filament_type
+                ? `เส้นพลาสติก: ${booking.filament_type}${booking.filament_color ? ` สี${booking.filament_color}` : ''}`
+                : ''}
+            </p>
+          )}
           <div className="mt-2 flex flex-wrap items-center gap-1.5">
             <span
               className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
@@ -111,8 +121,8 @@ export function ApproveModal({ booking, printers, onClose, onConfirm }: ApproveM
               }`}
             >
               {booking.option === 'B' && booking.print_mode === 'teacher'
-                ? 'ให้ครูพิมพ์ให้ • ไม่การันตีตามวันเวลาที่กำหนด'
-                : 'นักเรียนมาใช้เครื่องพิมพ์ด้วยตนเองตามนัด'}
+                ? 'ให้ครูพิมพ์ให้ • ไม่รับรองเวลาเสร็จตามกำหนด'
+                : 'นักเรียนมาใช้งานเครื่องพิมพ์ด้วยตนเองตามนัดหมาย'}
             </span>
           </div>
           {(booking.requested_date || booking.requested_start_time) && (

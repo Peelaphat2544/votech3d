@@ -14,6 +14,38 @@ const STATUS_THAI: Record<PublicQueueItem['status'], { text: string; cls: string
   completed: { text: 'เสร็จสิ้น', cls: 'border-emerald-200 bg-emerald-50/95 text-emerald-700' },
 };
 
+function renderQueueBadges(item: PublicQueueItem, extraMargin = false) {
+  const modeLabel =
+    item.option === 'A'
+      ? 'ทราบเวลาพิมพ์'
+      : item.option === 'B'
+        ? 'ประเมินเวลาพิมพ์'
+        : null;
+  return (
+    <div className={`${extraMargin ? 'mt-1 ' : ''}flex flex-wrap items-center gap-1.5`}>
+      {modeLabel && (
+        <span className="inline-block rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-700">
+          {modeLabel}
+        </span>
+      )}
+      <span
+        className={`inline-block rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
+          item.print_mode === 'teacher'
+            ? 'border-amber-200 bg-amber-50 text-amber-800'
+            : 'border-sky-200 bg-sky-50 text-sky-700'
+        }`}
+      >
+        {item.print_mode === 'teacher' ? 'ให้ครูพิมพ์ให้' : 'มาพิมพ์ด้วยตนเอง'}
+      </span>
+      {item.filament_type && (
+        <span className="inline-block rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
+          {item.filament_type}
+        </span>
+      )}
+    </div>
+  );
+}
+
 export function ActiveQueueTable({ queue, loading }: { queue: PublicQueueItem[]; loading: boolean }) {
   const visibleQueue = queue.filter(
     (item) =>
@@ -50,15 +82,7 @@ export function ActiveQueueTable({ queue, loading }: { queue: PublicQueueItem[];
                   <div className="flex items-start justify-between gap-2.5">
                     <div className="min-w-0 space-y-1">
                       <h3 className="text-sm font-bold text-slate-900">{item.project_title}</h3>
-                      <span
-                        className={`inline-block rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
-                          item.print_mode === 'teacher'
-                            ? 'border-amber-200 bg-amber-50 text-amber-800'
-                            : 'border-sky-200 bg-sky-50 text-sky-700'
-                        }`}
-                      >
-                        {item.print_mode === 'teacher' ? 'ให้ครูพิมพ์ให้' : 'มาพิมพ์เอง'}
-                      </span>
+                      {renderQueueBadges(item)}
                     </div>
                     <span
                       className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${st.cls}`}
@@ -68,10 +92,17 @@ export function ActiveQueueTable({ queue, loading }: { queue: PublicQueueItem[];
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
-                    <span>
-                      {item.student_name}{' '}
-                      <span className="text-slate-400">• {item.student_class}</span>
-                    </span>
+                    <div>
+                      <span>
+                        {item.student_name}{' '}
+                        <span className="text-slate-400">• {item.student_class}</span>
+                      </span>
+                      {item.assigned_teacher_name && (
+                        <div className="mt-0.5 text-[11px] text-slate-500">
+                          ผู้รับผิดชอบ: {item.assigned_teacher_name}
+                        </div>
+                      )}
+                    </div>
                     <span className="num-tabular inline-flex items-center gap-1 rounded-lg border border-slate-200/80 bg-slate-50/90 px-2 py-0.5 font-medium text-slate-700">
                       <PrinterIcon className="h-3.5 w-3.5 text-blue-600" />
                       {item.printer_id ? `เครื่องที่ ${item.printer_id}` : 'รอจัดสรร'}
@@ -121,19 +152,18 @@ export function ActiveQueueTable({ queue, loading }: { queue: PublicQueueItem[];
                     <tr key={item.booking_id} className="transition hover:bg-blue-50/40">
                       <td className="px-5 py-3.5">
                         <div className="font-semibold text-slate-900">{item.project_title}</div>
-                        <span
-                          className={`mt-1 inline-block rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
-                            item.print_mode === 'teacher'
-                              ? 'border-amber-200 bg-amber-50 text-amber-800'
-                              : 'border-sky-200 bg-sky-50 text-sky-700'
-                          }`}
-                        >
-                          {item.print_mode === 'teacher' ? 'ให้ครูพิมพ์ให้' : 'มาพิมพ์เอง'}
-                        </span>
+                        {renderQueueBadges(item, true)}
                       </td>
                       <td className="px-5 py-3.5 text-slate-700">
-                        {item.student_name}{' '}
-                        <span className="text-xs text-slate-500">• {item.student_class}</span>
+                        <div>
+                          {item.student_name}{' '}
+                          <span className="text-xs text-slate-500">• {item.student_class}</span>
+                        </div>
+                        {item.assigned_teacher_name && (
+                          <div className="mt-0.5 text-xs text-slate-500">
+                            ผู้รับผิดชอบ: {item.assigned_teacher_name}
+                          </div>
+                        )}
                       </td>
                       <td className="num-tabular px-5 py-3.5 font-medium text-slate-700">
                         {item.printer_id ? `เครื่องที่ ${item.printer_id}` : 'รอจัดสรร'}

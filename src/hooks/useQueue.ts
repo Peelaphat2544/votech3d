@@ -58,6 +58,7 @@ export function useMyBookings(userId?: string | null) {
       .from('bookings')
       .select('*')
       .eq('user_id', userId)
+      .eq('hidden_by_student', false)
       .order('created_at', { ascending: false });
     setBookings((data as Booking[]) ?? []);
     setLoading(false);

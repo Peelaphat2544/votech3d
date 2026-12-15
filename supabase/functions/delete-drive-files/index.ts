@@ -205,6 +205,113 @@ async function trashFilesInAppsScript(
   }
 }
 
+function collectDriveFileIds(booking: {
+  drive_files?: unknown;
+  drive_file_id?: string | null;
+  slicer_drive_file_id?: string | null;
+}): string[] {
+  const ids = new Set<string>();
+  if (Array.isArray(booking.drive_files)) {
+    for (const item of booking.drive_files) {
+      if (item && typeof item === 'object' && typeof (item as { fileId?: unknown }).fileId === 'string') {
+        const clean = (item as { fileId: string }).fileId.trim();
+        if (clean) ids.add(clean);
+      }
+    }
+  }
+  if (typeof booking.drive_file_id === 'string' && booking.drive_file_id.trim()) {
+    ids.add(booking.drive_file_id.trim());
+  }
+  if (typeof booking.slicer_drive_file_id === 'string' && booking.slicer_drive_file_id.trim()) {
+    ids.add(booking.slicer_drive_file_id.trim());
+  }
+  return Array.from(ids);
+}
+
+async function trashFilesViaDriveOAuth(
+  fileIds: string[],
+  contextId: string
+): Promise<{ ok: true; deletedCount: number; skippedCount: number } | null> {
+  const clientId = Deno.env.get('GOOGLE_DRIVE_CLIENT_ID')?.trim();
+  const clientSecret = Deno.env.get('GOOGLE_DRIVE_CLIENT_SECRET')?.trim();
+  const refreshToken = Deno.env.get('GOOGLE_DRIVE_REFRESH_TOKEN')?.trim();
+  if (!clientId || !clientSecret || !refreshToken) {
+    return null;
+  }
+
+  try {
+    const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        client_id: clientId,
+        client_secret: clientSecret,
+        refresh_token: refreshToken,
+        grant_type: 'refresh_token',
+      }),
+    });
+    if (!tokenRes.ok) return null;
+    const tokenJson = (await tokenRes.json()) as { access_token?: string };
+    if (!tokenJson?.access_token) return null;
+
+    let deletedCount = 0;
+    let skippedCount = 0;
+    for (const fileId of fileIds) {
+      const res = await fetch(
+        `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?supportsAllDrives=true`,
+        {
+          method: 'PATCH',
+          headers: {
+            Authorization: `Bearer ${tokenJson.access_token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ trashed: true }),
+        }
+      );
+      if (res.ok) {
+        deletedCount += 1;
+      } else if (res.status === 404) {
+        skippedCount += 1;
+      } else {
+        const errText = await res.text();
+        console.error('[delete-drive-files] OAuth Drive trash warning', {
+          contextId,
+          fileId,
+          status: res.status,
+          error: errText.slice(0, 200),
+        });
+        return null;
+      }
+    }
+    return { ok: true, deletedCount, skippedCount };
+  } catch {
+    return null;
+  }
+}
+
+async function trashDriveFiles(
+  appsScriptUrl: string | undefined,
+  appsScriptSecret: string | undefined,
+  fileIds: string[],
+  contextId: string
+): Promise<
+  | { ok: true; deletedCount: number; skippedCount: number }
+  | { ok: false; status: number; error: string }
+> {
+  const oauthResult = await trashFilesViaDriveOAuth(fileIds, contextId);
+  if (oauthResult) {
+    return oauthResult;
+  }
+  if (!appsScriptUrl || !appsScriptSecret) {
+    return {
+      ok: false,
+      status: 500,
+      error: 'ยังไม่ได้ตั้งค่าบริการลบไฟล์ Google Drive (OAuth2 หรือ Apps Script)',
+    };
+  }
+  return trashFilesInAppsScript(appsScriptUrl, appsScriptSecret, fileIds, contextId);
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { status: 204, headers: CORS_HEADERS });
@@ -256,19 +363,24 @@ Deno.serve(async (req: Request) => {
     return jsonResponse({ error: 'Invalid JSON payload' }, 400);
   }
 
+  const rollbackSigningSecret =
+    Deno.env.get('APPS_SCRIPT_SECRET')?.trim() ||
+    Deno.env.get('GOOGLE_DRIVE_CLIENT_SECRET')?.trim() ||
+    '';
+
   // Mode A: Rollback orphaned uploads from a failed submission using HMAC-signed tokens
   if (Array.isArray(body?.rollbackFiles) && body.rollbackFiles.length > 0) {
-    if (!appsScriptUrl || !appsScriptSecret) {
-      return jsonResponse({ error: 'Google Apps Script cleanup service is not configured' }, 500);
+    if (!rollbackSigningSecret) {
+      return jsonResponse({ error: 'Google Drive rollback service is not configured' }, 500);
     }
 
     const verifiedIds: string[] = [];
-    for (const entry of body.rollbackFiles.slice(0, 4)) {
+    for (const entry of body.rollbackFiles.slice(0, 10)) {
       const fileId = String(entry?.fileId ?? '').trim();
       const rollbackToken = String(entry?.rollbackToken ?? '').trim();
       if (!fileId || !rollbackToken) continue;
       const valid = await verifyRollbackToken(
-        appsScriptSecret,
+        rollbackSigningSecret,
         userData.user.id,
         fileId,
         rollbackToken
@@ -282,7 +394,7 @@ Deno.serve(async (req: Request) => {
       return jsonResponse({ error: 'โทเค็นสำหรับยกเลิกไฟล์ไม่ถูกต้องหรือหมดอายุ' }, 403);
     }
 
-    const result = await trashFilesInAppsScript(
+    const result = await trashDriveFiles(
       appsScriptUrl,
       appsScriptSecret,
       verifiedIds,
@@ -311,7 +423,9 @@ Deno.serve(async (req: Request) => {
   const [{ data: booking, error: fetchErr }, { data: roleRow }] = await Promise.all([
     supabase
       .from('bookings')
-      .select('id, user_id, status, drive_file_id, slicer_drive_file_id, file_path, slicer_image_path')
+      .select(
+        'id, user_id, status, drive_files, drive_file_id, slicer_drive_file_id, file_path, slicer_image_path'
+      )
       .eq('id', bookingId)
       .maybeSingle(),
     supabase
@@ -334,19 +448,13 @@ Deno.serve(async (req: Request) => {
     return jsonResponse({ error: 'ไม่มีสิทธิ์ลบไฟล์ของรายการนี้' }, 403);
   }
 
-  const driveFileIds = [booking.drive_file_id, booking.slicer_drive_file_id]
-    .map((id) => (typeof id === 'string' ? id.trim() : ''))
-    .filter(Boolean);
+  const driveFileIds = collectDriveFileIds(booking);
 
   let deletedCount = 0;
   let skippedCount = 0;
 
   if (driveFileIds.length > 0) {
-    if (!appsScriptUrl || !appsScriptSecret) {
-      return jsonResponse({ error: 'Google Apps Script cleanup service is not configured' }, 500);
-    }
-
-    const result = await trashFilesInAppsScript(
+    const result = await trashDriveFiles(
       appsScriptUrl,
       appsScriptSecret,
       driveFileIds,
@@ -377,6 +485,7 @@ Deno.serve(async (req: Request) => {
   const { error: updateErr } = await supabase
     .from('bookings')
     .update({
+      drive_files: [],
       drive_file_id: null,
       drive_file_url: null,
       slicer_drive_file_id: null,

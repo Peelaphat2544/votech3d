@@ -1,57 +1,59 @@
 # คู่มือการติดตั้งและตั้งค่า Votech 3D
 
-คู่มือนี้ครอบคลุมการตั้งค่า **Google Apps Script Web App** สำหรับจัดเก็บไฟล์โมเดล 3 มิติและภาพ Slicer ลง **Google Drive** ผ่าน Supabase Edge Function (`upload-to-drive`) รวมถึงการตั้งค่า Supabase Secrets และ LINE Messaging API
+คู่มือนี้ครอบคลุมการตั้งค่า **Google Drive Resumable Upload** ผ่าน OAuth2 (`init-drive-upload`), **Google Apps Script Web App** (`apps-script/Code.gs`) สำหรับส่งอีเมลแจ้งเตือน และ **LINE Messaging API Broadcast** ผ่าน Supabase Secrets
 
 ---
 
-## ส่วนที่ 1: ตั้งค่า Google Drive ผ่าน Google Apps Script Web App
+## ส่วนที่ 1: ตั้งค่า Google Drive OAuth2 สำหรับ Resumable Upload (สูงสุด 50 MB / 10 ไฟล์)
 
-> **หลักความปลอดภัย:** เบราว์เซอร์จะ**ไม่เรียก** Apps Script URL โดยตรง แต่ส่งไฟล์ไปยัง Supabase Edge Function `upload-to-drive` ก่อน เพื่อตรวจ JWT ของผู้ใช้ `@psuwit.ac.th`, ตรวจขนาดไฟล์ `<= 25 MB`, ตั้งชื่อไฟล์เป็น `{student_name}_{classroom}_{project_title}.{ext}` และซ่อน `APPS_SCRIPT_SECRET` ไว้ฝั่งเซิร์ฟเวอร์
+> **หลักความปลอดภัย:** เบราว์เซอร์จะขอสิทธิ์เปิดเซสชันผ่าน Supabase Edge Function `init-drive-upload` เท่านั้น เพื่อซ่อน `GOOGLE_DRIVE_CLIENT_SECRET` และ `GOOGLE_DRIVE_REFRESH_TOKEN` ไว้ฝั่งเซิร์ฟเวอร์ จากนั้นเบราว์เซอร์จึงสตรีมไฟล์ตรงไปยัง `uploadUrl` ของ Google Drive โดยรองรับไฟล์ละไม่เกิน `50 MB` สูงสุด `10 ไฟล์` ต่อคำขอ และตั้งชื่อไฟล์เป็น `{student_name}_{classroom}_{project_title}_{index}.{ext}` อัตโนมัติ
 
 ### ขั้นตอนที่ 1: เตรียมโฟลเดอร์ Google Drive
-1. เปิด Google Drive ด้วยบัญชีครูผู้ดูแล (แนะนำบัญชี Google Workspace `@psuwit.ac.th` เพื่อให้ใช้สิทธิ์แชร์ระดับโดเมนได้)
+1. เปิด Google Drive ด้วยบัญชีครูผู้ดูแลหรือบัญชี Google Workspace `@psuwit.ac.th`
 2. สร้างโฟลเดอร์ปลายทาง เช่น `Votech 3D Uploads`
-3. เปิดเข้าไปในโฟลเดอร์แล้วคัดลอก **Folder ID** จากท้าย URL:
-   `https://drive.google.com/drive/folders/<DRIVE_FOLDER_ID>`
+3. คัดลอก **Folder ID** จากท้าย URL:
+   `https://drive.google.com/drive/folders/<GOOGLE_DRIVE_FOLDER_ID>`
 
-### ขั้นตอนที่ 2: สร้างโปรเจกต์ Google Apps Script และวางโค้ด
-1. ไปที่ [script.google.com](https://script.google.com) แล้วกด **New project**
-2. ตั้งชื่อโปรเจกต์ เช่น `Votech 3D Drive Uploader`
-3. ลบโค้ดตัวอย่างในไฟล์ `Code.gs` แล้วคัดลอกเนื้อหาทั้งหมดจาก [apps-script/Code.gs](apps-script/Code.gs) ไปวางแทน
-4. ตรวจสอบค่าคงที่ `SHARE_ACCESS_MODE` ที่ด้านบนของ `Code.gs`:
-   - ใช้ `'DOMAIN_WITH_LINK'` หาก Deploy ด้วยบัญชี `@psuwit.ac.th` (อนุญาตเฉพาะคนในโรงเรียนเปิดดูผ่านลิงก์)
-   - ใช้ `'ANYONE_WITH_LINK'` หาก Deploy ด้วยบัญชี `@gmail.com` ทั่วไป (สิทธิ์เปิดดูเท่านั้น)
-5. กดบันทึก (`Ctrl + S`)
-
-### ขั้นตอนที่ 3: ตั้งค่า Script Properties (ห้ามใส่ค่าความลับในโค้ด)
-1. ในเมนูด้านซ้ายของ Apps Script คลิก **Project Settings** (ไอคอนฟันเฟือง)
-2. เลื่อนลงไปที่หัวข้อ **Script Properties** แล้วกด **Add script property** เพื่อเพิ่ม 2 ค่า:
-   - `DRIVE_FOLDER_ID` = `<DRIVE_FOLDER_ID>` จากขั้นตอนที่ 1
-   - `APPS_SCRIPT_SECRET` = `<APPS_SCRIPT_SECRET>` รหัสลับสุ่มยาวที่ตั้งเอง (ต้องตรงกับค่าที่จะใส่ใน Supabase Secrets)
-3. กด **Save script properties**
-
-### ขั้นตอนที่ 4: Deploy เป็น Web App
-1. มุมขวาบนคลิก **Deploy** → **New deployment**
-2. คลิกไอคอนฟันเฟืองข้าง Select type → เลือก **Web app**
-3. ตั้งค่าดังนี้:
-   - **Description:** `Votech 3D Uploader v1`
-   - **Execute as:** `Me`
-   - **Who has access:** `Anyone`
-4. กด **Deploy** → กด **Authorize access** และอนุญาตสิทธิ์ Google Drive และ Gmail/MailApp ให้เรียบร้อย
-5. คัดลอก **Web app URL** (ขึ้นต้นด้วย `https://script.google.com/macros/s/.../exec`) เก็บไว้ใช้ในส่วนที่ 2
-
-> **หมายเหตุเมื่อแก้ไขโค้ด `Code.gs` ในอนาคต:** ต้องกด **Deploy → Manage deployments → แก้ไข (ไอคอนดินสอ) → Version: New version → Deploy** เสมอเพื่อให้โค้ดใหม่มีผลบน URL เดิม
+### ขั้นตอนที่ 2: สร้าง OAuth2 Client และขอ Refresh Token
+1. ไปที่ [Google Cloud Console](https://console.cloud.google.com/) และเปิดใช้งาน **Google Drive API**
+2. ในเมนู **APIs & Services → OAuth consent screen** กำหนดประเภทเป็น External หรือ Internal และเพิ่ม Test User ด้วยอีเมลเจ้าของโฟลเดอร์ Drive
+3. ใน **Credentials → Create Credentials → OAuth client ID** เลือก **Web application** และเพิ่ม `https://developers.google.com/oauthplayground` ใน Authorized redirect URIs
+4. คัดลอก **Client ID** และ **Client Secret**
+5. เปิด [OAuth 2.0 Playground](https://developers.google.com/oauthplayground/):
+   - กดไอคอนฟันเฟืองมุมขวาบน แล้วเลือก **Use your own OAuth credentials** จากนั้นกรอก Client ID และ Client Secret
+   - ช่อง Scope เลือก `https://www.googleapis.com/auth/drive.file` หรือ `https://www.googleapis.com/auth/drive` แล้วกด **Authorize APIs**
+   - กด **Exchange authorization code for tokens** เพื่อรับค่า **Refresh token**
 
 ---
 
-## ส่วนที่ 2: ตั้งค่า Supabase Secrets และ Deploy Edge Functions
+## ส่วนที่ 2: ตั้งค่า Google Apps Script Web App (ส่งอีเมลและสำรองลบไฟล์ Drive)
 
-### 1. ตั้งค่า Secrets สำหรับ Google Drive Upload
+1. ไปที่ [script.google.com](https://script.google.com) แล้วสร้างโปรเจกต์ใหม่ เช่น `Votech 3D Mailer`
+2. ลบโค้ดตัวอย่างใน `Code.gs` แล้ววางโค้ดทั้งหมดจาก [apps-script/Code.gs](apps-script/Code.gs)
+3. ในเมนู **Project Settings → Script Properties** เพิ่ม 2 ค่า:
+   - `DRIVE_FOLDER_ID` = `<GOOGLE_DRIVE_FOLDER_ID>`
+   - `APPS_SCRIPT_SECRET` = `<APPS_SCRIPT_SECRET>` รหัสลับสุ่มที่ตั้งเอง (ต้องตรงกับ Supabase Secrets)
+4. กด **Deploy → New deployment → Web app**:
+   - **Execute as:** `Me`
+   - **Who has access:** `Anyone`
+5. กด **Deploy** → **Authorize access** และคัดลอก **Web app URL** (`https://script.google.com/.../exec`)
+
+---
+
+## ส่วนที่ 3: ตั้งค่า Supabase Secrets และ Deploy Edge Functions
+
+### 1. ตั้งค่า Secrets สำหรับ Google Drive Resumable Upload & Apps Script Mailer
 ```bash
 supabase secrets set --project-ref <SUPABASE_PROJECT_REF> \
+  GOOGLE_DRIVE_CLIENT_ID="<GOOGLE_DRIVE_CLIENT_ID>" \
+  GOOGLE_DRIVE_CLIENT_SECRET="<GOOGLE_DRIVE_CLIENT_SECRET>" \
+  GOOGLE_DRIVE_REFRESH_TOKEN="<GOOGLE_DRIVE_REFRESH_TOKEN>" \
+  GOOGLE_DRIVE_FOLDER_ID="<GOOGLE_DRIVE_FOLDER_ID>" \
+  GOOGLE_DRIVE_SHARE_MODE="domain" \
   GOOGLE_APPS_SCRIPT_URL="<GOOGLE_APPS_SCRIPT_URL>" \
   APPS_SCRIPT_SECRET="<APPS_SCRIPT_SECRET>"
 ```
+*(หมายเหตุ: `GOOGLE_DRIVE_SHARE_MODE` ใช้ `"domain"` สำหรับ Google Workspace `@psuwit.ac.th` หรือ `"anyone"` เพื่อให้ผู้รับลิงก์เปิดดูได้ทุกบัญชี)*
 
 ### 2. ตั้งค่า Secrets สำหรับ LINE Messaging API Broadcast & Retention Cleanup
 ```bash
@@ -63,18 +65,19 @@ supabase secrets set --project-ref <SUPABASE_PROJECT_REF> \
   CRON_SECRET="<CRON_SECRET>" \
   STORAGE_RETENTION_DAYS="14"
 ```
-*(หากใช้ Long-lived Token แทน สามารถตั้ง `LINE_CHANNEL_ACCESS_TOKEN="<LINE_CHANNEL_ACCESS_TOKEN>"` แทนคู่ `LINE_CHANNEL_ID`/`LINE_CHANNEL_SECRET` ได้)*
+*(หากใช้ Long-lived Token สามารถตั้ง `LINE_CHANNEL_ACCESS_TOKEN="<LINE_CHANNEL_ACCESS_TOKEN>"` แทนคู่ `LINE_CHANNEL_ID`/`LINE_CHANNEL_SECRET` ได้)*
 
 ### 3. Deploy Edge Functions
 ```bash
-supabase functions deploy upload-to-drive --project-ref <SUPABASE_PROJECT_REF> --no-verify-jwt
+supabase functions deploy init-drive-upload --project-ref <SUPABASE_PROJECT_REF> --no-verify-jwt
 supabase functions deploy delete-drive-files --project-ref <SUPABASE_PROJECT_REF> --no-verify-jwt
 supabase functions deploy send-booking-email --project-ref <SUPABASE_PROJECT_REF> --no-verify-jwt
+supabase functions deploy send-estimate-email --project-ref <SUPABASE_PROJECT_REF> --no-verify-jwt
 supabase functions deploy send-pickup-email --project-ref <SUPABASE_PROJECT_REF> --no-verify-jwt
 supabase functions deploy notify-line-broadcast --project-ref <SUPABASE_PROJECT_REF> --no-verify-jwt
 supabase functions deploy cleanup-retention --project-ref <SUPABASE_PROJECT_REF> --no-verify-jwt
 ```
-*(หมายเหตุ: Edge Functions ที่เรียกจากเบราว์เซอร์ใช้ `--no-verify-jwt` เพื่อให้ `OPTIONS` CORS preflight ผ่านได้ และตรวจสอบ Supabase JWT + อีเมล `@psuwit.ac.th` + สิทธิ์เจ้าของ/ผู้ดูแลระบบอย่างเข้มงวดภายในตัวฟังก์ชันเอง)*
+*(Edge Functions ที่เรียกจากเบราว์เซอร์ใช้ `--no-verify-jwt` เพื่อให้ `OPTIONS` CORS preflight ผ่านได้ และตรวจสอบ Supabase JWT + อีเมล `@psuwit.ac.th` + สิทธิ์ผู้ดูแลภายในตัวฟังก์ชัน)*
 
 ### 4. ตั้งค่า Supabase Vault สำหรับ Database Trigger & Cron
 รันใน **Supabase Dashboard → SQL Editor**:
@@ -86,9 +89,9 @@ SELECT vault.create_secret('<CRON_SECRET>', 'cron_secret');
 
 ---
 
-## ส่วนที่ 3: การรันเว็บ Frontend ในเครื่อง
+## ส่วนที่ 4: การรันเว็บ Frontend ในเครื่อง
 
-1. คัดลอก `.env.example` เป็น `.env` แล้วใส่ค่า `VITE_SUPABASE_URL` และ `VITE_SUPABASE_ANON_KEY` (Publishable Key)
+1. คัดลอก `.env.example` เป็น `.env` แล้วใส่ค่า `VITE_SUPABASE_URL` และ `VITE_SUPABASE_ANON_KEY`
 2. ติดตั้งแพ็กเกจและรัน Dev Server:
 ```bash
 npm install

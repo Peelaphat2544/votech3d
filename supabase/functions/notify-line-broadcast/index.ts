@@ -1,3 +1,10 @@
+interface DriveFileRecord {
+  fileId?: string;
+  fileUrl?: string;
+  fileName?: string;
+  kind?: string;
+}
+
 interface BookingRecord {
   id?: string;
   student_name: string;
@@ -9,6 +16,11 @@ interface BookingRecord {
   requested_start_time?: string | null;
   requested_end_time?: string | null;
   estimated_minutes?: number | null;
+  filament_type?: string | null;
+  filament_color?: string | null;
+  assigned_teacher_name?: string | null;
+  assigned_teacher_email?: string | null;
+  drive_files?: DriveFileRecord[] | null;
   drive_file_url?: string | null;
   slicer_drive_url?: string | null;
 }
@@ -180,22 +192,38 @@ Deno.serve(async (req: Request) => {
   const optionText =
     record.option === 'A'
       ? record.estimated_minutes
-        ? `แบบ A • ${record.estimated_minutes} นาที`
-        : 'แบบ A'
-      : 'แบบ B • รอประเมินเวลา';
+        ? `ทราบเวลาพิมพ์ • ${record.estimated_minutes} นาที`
+        : 'ทราบเวลาพิมพ์'
+      : 'ประเมินเวลาพิมพ์ • รอประเมินเวลา';
 
   const printModeText =
     record.option === 'B' && record.print_mode === 'teacher'
-      ? 'ให้ครูพิมพ์ให้ • ไม่การันตีตามวันเวลาที่กำหนด'
-      : 'นักเรียนมาพิมพ์ด้วยตนเองตามนัด';
+      ? 'ให้ครูพิมพ์ให้ • ไม่รับรองเวลาเสร็จตามกำหนด'
+      : 'นักเรียนมาพิมพ์ด้วยตนเองตามนัดหมาย';
+
+  const teacherLabel =
+    record.assigned_teacher_name?.trim() ||
+    record.assigned_teacher_email?.trim() ||
+    'ไม่ได้ระบุ';
+
+  const filamentLabel = record.filament_type?.trim()
+    ? record.filament_color?.trim()
+      ? `${record.filament_type.trim()} • สี${record.filament_color.trim()}`
+      : record.filament_type.trim()
+    : '';
 
   const messageLines = [
+    `ผู้รับผิดชอบ: ${teacherLabel}`,
     'Votech 3D แจ้งเตือนคำขอจองคิวใหม่',
     `ชิ้นงาน: ${record.project_title.trim()}`,
     `ผู้จอง: ${record.student_name.trim()} • ${record.student_class.trim()}`,
     `รูปแบบ: ${optionText}`,
     `การพิมพ์: ${printModeText}`,
   ];
+
+  if (filamentLabel) {
+    messageLines.push(`เส้นพลาสติก: ${filamentLabel}`);
+  }
 
   const reqDateText = formatThaiDate(record.requested_date);
   const reqStartText = formatShortTime(record.requested_start_time);
@@ -210,12 +238,26 @@ Deno.serve(async (req: Request) => {
     messageLines.push(`ช่วงเวลาที่จอง: ${slot}`);
   }
 
-  if (typeof record.drive_file_url === 'string' && record.drive_file_url.trim()) {
-    messageLines.push(`ไฟล์โมเดล: ${record.drive_file_url.trim()}`);
-  }
+  const driveUrls = Array.isArray(record.drive_files)
+    ? record.drive_files
+        .map((f) => ({
+          name: typeof f?.fileName === 'string' ? f.fileName.trim() : '',
+          url: typeof f?.fileUrl === 'string' ? f.fileUrl.trim() : '',
+        }))
+        .filter((f) => Boolean(f.url))
+    : [];
 
-  if (typeof record.slicer_drive_url === 'string' && record.slicer_drive_url.trim()) {
-    messageLines.push(`ภาพ Slicer: ${record.slicer_drive_url.trim()}`);
+  if (driveUrls.length > 0) {
+    driveUrls.forEach((f, idx) => {
+      messageLines.push(`ไฟล์ ${idx + 1}${f.name ? ` (${f.name})` : ''}: ${f.url}`);
+    });
+  } else {
+    if (typeof record.drive_file_url === 'string' && record.drive_file_url.trim()) {
+      messageLines.push(`ไฟล์โมเดล: ${record.drive_file_url.trim()}`);
+    }
+    if (typeof record.slicer_drive_url === 'string' && record.slicer_drive_url.trim()) {
+      messageLines.push(`ภาพ Slicer: ${record.slicer_drive_url.trim()}`);
+    }
   }
 
   messageLines.push(`ตรวจสอบและอนุมัติ: ${appBaseUrl}/admin`);
