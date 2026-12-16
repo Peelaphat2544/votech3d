@@ -371,7 +371,7 @@ class MonitorManager:
                 worker.start()
 
             self._dispatch(MonitorEvent(kind="running", running=True))
-            self._emit_log("เริ่มการทำงานระบบติดตามเครื่องพิมพ์ทั้ง 4 เครื่อง")
+            self._emit_log(f"เริ่มการทำงานระบบติดตามเครื่องพิมพ์ทั้งหมด {len(self.config.printers)} เครื่อง")
 
     def stop(self) -> None:
         with self._lock:

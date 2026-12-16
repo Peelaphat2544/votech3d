@@ -1,4 +1,4 @@
-"""Formal light corporate QSS theme and status badge palette for Votech 3D Monitor."""
+"""Unity Editor-style QSS themes (Dark default + Light optional) and status palette."""
 
 from __future__ import annotations
 
@@ -16,313 +16,305 @@ class StatusVisual:
 
 STATUS_VISUALS: dict[str, StatusVisual] = {
     "available": StatusVisual(
-        label="พร้อมใช้งาน",
-        dot_color="#16A34A",
-        bg_color="#F0FDF4",
-        text_color="#166534",
-        border_color="#BBF7D0",
+        label="ว่าง",
+        dot_color="#9CA3AF",
+        bg_color="#2A2A2A",
+        text_color="#D1D5DB",
+        border_color="#474747",
     ),
     "printing": StatusVisual(
-        label="กำลังพิมพ์งาน",
-        dot_color="#1D4ED8",
-        bg_color="#EFF6FF",
-        text_color="#1E40AF",
-        border_color="#BFDBFE",
+        label="กำลังพิมพ์",
+        dot_color="#22C55E",
+        bg_color="#143321",
+        text_color="#86EFAC",
+        border_color="#166534",
     ),
     "paused": StatusVisual(
         label="หยุดชั่วคราว",
-        dot_color="#D97706",
-        bg_color="#FFFBEB",
-        text_color="#92400E",
-        border_color="#FDE68A",
+        dot_color="#EAB308",
+        bg_color="#3B2F0E",
+        text_color="#FDE047",
+        border_color="#854D0E",
     ),
     "failed": StatusVisual(
         label="ขัดข้อง",
-        dot_color="#DC2626",
-        bg_color="#FEF2F2",
-        text_color="#991B1B",
-        border_color="#FECACA",
+        dot_color="#EF4444",
+        bg_color="#3B1515",
+        text_color="#FCA5A5",
+        border_color="#991B1B",
     ),
     "offline": StatusVisual(
         label="ขาดการเชื่อมต่อ",
-        dot_color="#64748B",
-        bg_color="#F1F5F9",
-        text_color="#475569",
-        border_color="#CBD5E1",
+        dot_color="#6B7280",
+        bg_color="#262626",
+        text_color="#9CA3AF",
+        border_color="#3F3F46",
     ),
     "disabled": StatusVisual(
         label="ปิดใช้งาน",
-        dot_color="#94A3B8",
-        bg_color="#F8FAFC",
-        text_color="#64748B",
-        border_color="#E2E8F0",
+        dot_color="#6B7280",
+        bg_color="#262626",
+        text_color="#9CA3AF",
+        border_color="#3F3F46",
     ),
 }
 
 
-APP_QSS = """
-/* === Global Base === */
-QMainWindow, QDialog {
-    background-color: #F8FAFC;
-    color: #0F172A;
+def build_unity_qss(theme: str = "unity-dark") -> str:
+    is_light = theme == "unity-light"
+    bg_app = "#EAEAEA" if is_light else "#282828"
+    bg_panel = "#F5F5F5" if is_light else "#383838"
+    bg_surface = "#FFFFFF" if is_light else "#2A2A2A"
+    bg_header = "#E1E1E1" if is_light else "#313131"
+    bg_hover = "#E5E7EB" if is_light else "#444444"
+    border = "#C8C8C8" if is_light else "#1E1E1E"
+    border_subtle = "#DCDCDC" if is_light else "#474747"
+    text_primary = "#1E1E1E" if is_light else "#DCDCDC"
+    text_muted = "#525252" if is_light else "#A6A6A6"
+    accent = "#2563EB" if is_light else "#3A79BB"
+
+    return f"""
+QMainWindow, QDialog {{
+    background-color: {bg_app};
+    color: {text_primary};
     font-family: "Segoe UI", "Tahoma", "Noto Sans Thai", sans-serif;
-    font-size: 13px;
-}
+    font-size: 12px;
+}}
 
-QWidget {
-    color: #0F172A;
+QWidget {{
+    color: {text_primary};
     font-family: "Segoe UI", "Tahoma", "Noto Sans Thai", sans-serif;
-}
+}}
 
-/* === Header Bar === */
-QFrame#HeaderBar {
-    background-color: #FFFFFF;
-    border-bottom: 1px solid #E2E8F0;
-}
+QMenuBar {{
+    background-color: {bg_header};
+    border-bottom: 1px solid {border};
+    padding: 2px 6px;
+}}
 
-QLabel#AppTitle {
-    font-size: 17px;
-    font-weight: 700;
-    color: #0F172A;
-}
+QMenuBar::item {{
+    background: transparent;
+    padding: 4px 8px;
+    border-radius: 2px;
+}}
 
-QLabel#AppSubtitle {
-    font-size: 12px;
-    color: #475569;
-}
+QMenuBar::item:selected {{
+    background-color: {bg_hover};
+}}
 
-/* === Cards === */
-QFrame#PrinterCard {
-    background-color: #FFFFFF;
-    border: 1px solid #E2E8F0;
-    border-radius: 10px;
-}
+QMenu {{
+    background-color: {bg_surface};
+    border: 1px solid {border_subtle};
+    padding: 4px;
+}}
 
-QFrame#PrinterCard:hover {
-    border: 1px solid #CBD5E1;
-}
+QMenu::item {{
+    padding: 5px 18px;
+    border-radius: 2px;
+}}
 
-QLabel#CardTitle {
-    font-size: 14px;
-    font-weight: 600;
-    color: #0F172A;
-}
-
-QLabel#CardMeta {
-    font-size: 12px;
-    color: #475569;
-}
-
-QLabel#MetricValue {
-    font-family: "Cascadia Mono", "Consolas", "Segoe UI", monospace;
-    font-size: 15px;
-    font-weight: 700;
-    color: #0F172A;
-}
-
-QLabel#MetricSubtle {
-    font-family: "Cascadia Mono", "Consolas", "Segoe UI", monospace;
-    font-size: 12px;
-    color: #475569;
-}
-
-QFrame#TelemetryBar {
-    background-color: #F8FAFC;
-    border: 1px solid #E2E8F0;
-    border-radius: 6px;
-}
-
-QLabel#TelemetryText {
-    font-family: "Cascadia Mono", "Consolas", "Segoe UI", monospace;
-    font-size: 12px;
-    color: #334155;
-}
-
-QLabel#JobFileText {
-    font-size: 12px;
-    color: #475569;
-}
-
-/* === Progress Bar === */
-QProgressBar {
-    background-color: #E2E8F0;
-    border: none;
-    border-radius: 4px;
-    min-height: 8px;
-    max-height: 8px;
-    text-align: center;
-}
-
-QProgressBar::chunk {
-    background-color: #1D4ED8;
-    border-radius: 4px;
-}
-
-QProgressBar[state="paused"]::chunk {
-    background-color: #D97706;
-}
-
-QProgressBar[state="failed"]::chunk {
-    background-color: #DC2626;
-}
-
-QProgressBar[state="available"]::chunk {
-    background-color: #16A34A;
-}
-
-/* === Buttons === */
-QPushButton {
-    background-color: #FFFFFF;
-    color: #0F172A;
-    border: 1px solid #CBD5E1;
-    border-radius: 6px;
-    padding: 7px 14px;
-    font-size: 13px;
-    font-weight: 600;
-}
-
-QPushButton:hover {
-    background-color: #F1F5F9;
-    border-color: #94A3B8;
-}
-
-QPushButton:pressed {
-    background-color: #E2E8F0;
-}
-
-QPushButton:disabled {
-    background-color: #F1F5F9;
-    color: #94A3B8;
-    border-color: #E2E8F0;
-}
-
-QPushButton#PrimaryButton {
-    background-color: #1D4ED8;
+QMenu::item:selected {{
+    background-color: {accent};
     color: #FFFFFF;
-    border: 1px solid #1D4ED8;
-}
+}}
 
-QPushButton#PrimaryButton:hover {
-    background-color: #1E40AF;
-    border-color: #1E40AF;
-}
+QToolBar {{
+    background-color: {bg_header};
+    border-bottom: 1px solid {border};
+    spacing: 6px;
+    padding: 4px 8px;
+}}
 
-QPushButton#PrimaryButton:pressed {
-    background-color: #1E3A8A;
-}
+QFrame#EditorPanel {{
+    background-color: {bg_panel};
+    border: 1px solid {border};
+    border-radius: 2px;
+}}
 
-QPushButton#DangerButton {
+QFrame#PanelHeader {{
+    background-color: {bg_header};
+    border-bottom: 1px solid {border};
+}}
+
+QLabel#PanelTitle {{
+    font-size: 11px;
+    font-weight: 700;
+    color: {text_primary};
+}}
+
+QFrame#PrinterCard {{
+    background-color: {bg_surface};
+    border: 1px solid {border_subtle};
+    border-radius: 4px;
+}}
+
+QFrame#PrinterCard[selected="true"] {{
+    border: 1px solid {accent};
+}}
+
+QLabel#CardTitle {{
+    font-size: 13px;
+    font-weight: 600;
+    color: {text_primary};
+}}
+
+QLabel#CardMeta {{
+    font-size: 11px;
+    color: {text_muted};
+}}
+
+QLabel#MetricValue, QLabel#TelemetryText {{
+    font-family: "Cascadia Mono", "Consolas", monospace;
+    font-size: 12px;
+    color: {text_primary};
+}}
+
+QProgressBar {{
+    background-color: {bg_app};
+    border: 1px solid {border};
+    border-radius: 2px;
+    min-height: 7px;
+    max-height: 7px;
+}}
+
+QProgressBar::chunk {{
+    background-color: {accent};
+    border-radius: 1px;
+}}
+
+QProgressBar[state="printing"]::chunk {{
+    background-color: #22C55E;
+}}
+
+QProgressBar[state="paused"]::chunk {{
+    background-color: #EAB308;
+}}
+
+QProgressBar[state="failed"]::chunk {{
+    background-color: #EF4444;
+}}
+
+QPushButton {{
+    background-color: {bg_panel};
+    color: {text_primary};
+    border: 1px solid {border_subtle};
+    border-radius: 2px;
+    padding: 4px 10px;
+    font-size: 12px;
+    font-weight: 600;
+}}
+
+QPushButton:hover {{
+    background-color: {bg_hover};
+}}
+
+QPushButton:disabled {{
+    opacity: 0.45;
+    color: {text_muted};
+}}
+
+QPushButton#PrimaryButton {{
+    background-color: {accent};
+    color: #FFFFFF;
+    border: 1px solid {accent};
+}}
+
+QPushButton#DangerButton {{
     background-color: #DC2626;
     color: #FFFFFF;
     border: 1px solid #DC2626;
-}
+}}
 
-QPushButton#DangerButton:hover {
-    background-color: #B91C1C;
-    border-color: #B91C1C;
-}
-
-QPushButton#SubtleToggle {
-    background-color: transparent;
-    color: #1D4ED8;
+QListWidget#HierarchyList {{
+    background-color: {bg_surface};
     border: none;
-    padding: 3px 8px;
+    outline: none;
     font-size: 12px;
-    font-weight: 600;
-}
+}}
 
-QPushButton#SubtleToggle:hover {
-    background-color: #EFF6FF;
-    border-radius: 4px;
-}
+QListWidget#HierarchyList::item {{
+    padding: 5px 8px;
+    border-bottom: 1px solid {border};
+}}
 
-/* === Collapsible Log Panel === */
-QFrame#LogPanel {
-    background-color: #FFFFFF;
-    border: 1px solid #E2E8F0;
-    border-radius: 8px;
-}
+QListWidget#HierarchyList::item:selected {{
+    background-color: {accent};
+    color: #FFFFFF;
+}}
 
-QPlainTextEdit#LogViewer {
-    background-color: #F8FAFC;
-    color: #1E293B;
-    border: 1px solid #E2E8F0;
-    border-radius: 6px;
+QPlainTextEdit#LogViewer {{
+    background-color: {bg_surface};
+    color: {text_primary};
+    border: none;
     font-family: "Cascadia Mono", "Consolas", monospace;
+    font-size: 11px;
+}}
+
+QLineEdit, QSpinBox, QComboBox {{
+    background-color: {bg_surface};
+    color: {text_primary};
+    border: 1px solid {border_subtle};
+    border-radius: 2px;
+    padding: 4px 8px;
     font-size: 12px;
-    padding: 6px;
-}
+}}
 
-/* === Status Bar === */
-QStatusBar {
-    background-color: #FFFFFF;
-    border-top: 1px solid #E2E8F0;
-    color: #475569;
-    font-size: 12px;
-}
+QLineEdit:focus, QSpinBox:focus, QComboBox:focus {{
+    border: 1px solid {accent};
+}}
 
-QStatusBar::item {
-    border: none;
-}
+QSplitter::handle {{
+    background-color: {bg_app};
+    border: 1px solid {border};
+}}
 
-/* === Inputs & Tabs in Settings Dialog === */
-QLineEdit, QSpinBox {
-    background-color: #FFFFFF;
-    color: #0F172A;
-    border: 1px solid #CBD5E1;
-    border-radius: 6px;
-    padding: 6px 10px;
-    font-size: 13px;
-}
+QSplitter::handle:hover {{
+    background-color: {accent};
+}}
 
-QLineEdit:focus, QSpinBox:focus {
-    border: 1px solid #1D4ED8;
-}
+QStatusBar {{
+    background-color: {bg_header};
+    border-top: 1px solid {border};
+    color: {text_muted};
+    font-size: 11px;
+}}
 
-QGroupBox {
-    background-color: #FFFFFF;
-    border: 1px solid #E2E8F0;
-    border-radius: 8px;
-    margin-top: 12px;
-    padding: 14px 12px 12px 12px;
+QTabWidget::pane {{
+    border: 1px solid {border};
+    background-color: {bg_panel};
+}}
+
+QTabBar::tab {{
+    background-color: {bg_header};
+    color: {text_muted};
+    border: 1px solid {border};
+    padding: 5px 12px;
+    font-size: 11px;
     font-weight: 600;
-    color: #0F172A;
-}
+}}
 
-QGroupBox::title {
+QTabBar::tab:selected {{
+    background-color: {bg_panel};
+    color: {text_primary};
+    border-bottom: 2px solid {accent};
+}}
+
+QGroupBox {{
+    background-color: {bg_panel};
+    border: 1px solid {border_subtle};
+    border-radius: 3px;
+    margin-top: 10px;
+    padding: 12px 10px 10px 10px;
+    font-weight: 600;
+}}
+
+QGroupBox::title {{
     subcontrol-origin: margin;
-    left: 12px;
-    padding: 0 6px;
-    color: #1D4ED8;
-}
-
-QTabWidget::pane {
-    border: 1px solid #E2E8F0;
-    border-radius: 8px;
-    background-color: #F8FAFC;
-    top: -1px;
-}
-
-QTabBar::tab {
-    background-color: #E2E8F0;
-    color: #475569;
-    border: 1px solid #CBD5E1;
-    border-bottom: none;
-    border-top-left-radius: 6px;
-    border-top-right-radius: 6px;
-    padding: 7px 16px;
-    margin-right: 4px;
-    font-weight: 600;
-}
-
-QTabBar::tab:selected {
-    background-color: #FFFFFF;
-    color: #1D4ED8;
-    border-color: #E2E8F0;
-}
-
-QCheckBox {
-    spacing: 8px;
-    color: #0F172A;
-}
+    left: 10px;
+    padding: 0 4px;
+    color: {accent};
+}}
 """
+
+
+APP_QSS = build_unity_qss("unity-dark")

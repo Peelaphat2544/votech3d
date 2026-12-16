@@ -1,4 +1,4 @@
-"""Dedicated Settings QDialog for Supabase and 4-printer LAN configuration."""
+"""Dedicated Settings QDialog for Supabase and dynamic 1-20 printer LAN configuration."""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from config import AppConfig, PrinterConfig
+from config import AppConfig, MAX_PRINTERS, MIN_PRINTERS, PrinterConfig
 from supabase_sync import SupabaseSyncClient
 
 
@@ -34,15 +34,17 @@ class _TestSignalBridge(QObject):
 @dataclass
 class _PrinterRowWidgets:
     slot_id: int
+    group: QGroupBox
     enabled: QCheckBox
     name: QLineEdit
+    model: QLineEdit
     ip: QLineEdit
     serial: QLineEdit
     access_code: QLineEdit
 
 
 class SettingsDialog(QDialog):
-    """Modal configuration dialog for Supabase credentials, system options, and 4 printers."""
+    """Modal configuration dialog for Supabase credentials, system options, and 1-20 printers."""
 
     def __init__(self, config: AppConfig, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -53,8 +55,8 @@ class SettingsDialog(QDialog):
         self._printer_widgets: list[_PrinterRowWidgets] = []
 
         self.setWindowTitle("ตั้งค่าระบบ — Votech 3D")
-        self.setMinimumSize(720, 560)
-        self.resize(760, 600)
+        self.setMinimumSize(760, 580)
+        self.resize(820, 620)
         self.setModal(True)
 
         self._build_ui()
@@ -65,16 +67,16 @@ class SettingsDialog(QDialog):
 
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
-        root.setContentsMargins(18, 16, 18, 16)
-        root.setSpacing(12)
+        root.setContentsMargins(16, 14, 16, 14)
+        root.setSpacing(10)
 
         tabs = QTabWidget(self)
         tabs.addTab(self._build_supabase_tab(), "การเชื่อมต่อ Supabase และระบบ")
-        tabs.addTab(self._build_printers_tab(), "ตั้งค่าเครื่องพิมพ์ 1–4")
+        tabs.addTab(self._build_printers_tab(), f"ตั้งค่าเครื่องพิมพ์ (1–{MAX_PRINTERS})")
         root.addWidget(tabs, 1)
 
         footer = QHBoxLayout()
-        footer.setSpacing(10)
+        footer.setSpacing(8)
         footer.addStretch(1)
 
         cancel_btn = QPushButton("ยกเลิก", self)
@@ -94,7 +96,6 @@ class SettingsDialog(QDialog):
         layout.setContentsMargins(14, 14, 14, 14)
         layout.setSpacing(12)
 
-        # Group 1: Supabase Connection
         sb_group = QGroupBox("ข้อมูลการเชื่อมต่อ Supabase", page)
         sb_form = QFormLayout(sb_group)
         sb_form.setSpacing(10)
@@ -131,7 +132,6 @@ class SettingsDialog(QDialog):
 
         layout.addWidget(sb_group)
 
-        # Group 2: Timing & Behavior
         opt_group = QGroupBox("การอัปเดตสถานะและการทำงานของโปรแกรม", page)
         opt_layout = QVBoxLayout(opt_group)
         opt_layout.setSpacing(10)
@@ -170,64 +170,113 @@ class SettingsDialog(QDialog):
         return page
 
     def _build_printers_tab(self) -> QWidget:
-        scroll = QScrollArea(self)
+        wrapper = QWidget(self)
+        outer = QVBoxLayout(wrapper)
+        outer.setContentsMargins(10, 10, 10, 10)
+        outer.setSpacing(8)
+
+        bar = QHBoxLayout()
+        self._printer_count_lbl = QLabel(f"เครื่องพิมพ์ทั้งหมด: 0 / {MAX_PRINTERS}", wrapper)
+        self._add_printer_btn = QPushButton("เพิ่มเครื่องพิมพ์", wrapper)
+        self._add_printer_btn.setObjectName("PrimaryButton")
+        self._add_printer_btn.clicked.connect(self._on_add_printer_row)
+        bar.addWidget(self._printer_count_lbl)
+        bar.addStretch(1)
+        bar.addWidget(self._add_printer_btn)
+        outer.addLayout(bar)
+
+        scroll = QScrollArea(wrapper)
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QScrollArea.Shape.NoFrame)
 
-        container = QWidget(scroll)
-        vbox = QVBoxLayout(container)
-        vbox.setContentsMargins(14, 14, 14, 14)
-        vbox.setSpacing(12)
+        self._printers_container = QWidget(scroll)
+        self._printers_vbox = QVBoxLayout(self._printers_container)
+        self._printers_vbox.setContentsMargins(4, 4, 4, 4)
+        self._printers_vbox.setSpacing(10)
+        self._printers_vbox.addStretch(1)
 
-        for slot in range(1, 5):
-            group = QGroupBox(f"เครื่องพิมพ์ที่ {slot}", container)
-            grid = QGridLayout(group)
-            grid.setHorizontalSpacing(10)
-            grid.setVerticalSpacing(8)
+        scroll.setWidget(self._printers_container)
+        outer.addWidget(scroll, 1)
+        return wrapper
 
-            chk_enabled = QCheckBox("เปิดใช้งานการเชื่อมต่อ", group)
-            name_in = QLineEdit(group)
-            name_in.setPlaceholderText(f"เครื่องพิมพ์ {slot}")
+    def _add_printer_card(self, p: PrinterConfig) -> None:
+        group = QGroupBox(f"เครื่องพิมพ์ #{p.slot_id}", self._printers_container)
+        grid = QGridLayout(group)
+        grid.setHorizontalSpacing(10)
+        grid.setVerticalSpacing(6)
 
-            ip_in = QLineEdit(group)
-            ip_in.setPlaceholderText("192.168.1.101")
+        chk_enabled = QCheckBox("เปิดใช้งานการเชื่อมต่อ", group)
+        chk_enabled.setChecked(p.enabled)
 
-            serial_in = QLineEdit(group)
-            serial_in.setPlaceholderText("Serial Number ของเครื่อง")
+        remove_btn = QPushButton("ลบเครื่องนี้", group)
+        remove_btn.clicked.connect(lambda _=False, g=group: self._on_remove_printer_row(g))
 
-            code_in = QLineEdit(group)
-            code_in.setEchoMode(QLineEdit.EchoMode.Password)
-            code_in.setPlaceholderText("LAN Access Code 8 หลัก")
+        name_in = QLineEdit(p.name, group)
+        model_in = QLineEdit(p.model, group)
+        ip_in = QLineEdit(p.ip, group)
+        ip_in.setPlaceholderText("192.168.1.101")
+        serial_in = QLineEdit(p.serial, group)
+        serial_in.setPlaceholderText("Serial Number")
+        code_in = QLineEdit(p.access_code, group)
+        code_in.setEchoMode(QLineEdit.EchoMode.Password)
+        code_in.setPlaceholderText("Access Code 8 หลัก")
 
-            grid.addWidget(chk_enabled, 0, 0, 1, 2)
-            grid.addWidget(QLabel("ชื่อแสดงผล:", group), 1, 0)
-            grid.addWidget(name_in, 1, 1)
-            grid.addWidget(QLabel("IP Address:", group), 1, 2)
-            grid.addWidget(ip_in, 1, 3)
+        grid.addWidget(chk_enabled, 0, 0, 1, 2)
+        grid.addWidget(remove_btn, 0, 3, alignment=Qt.AlignmentFlag.AlignRight)
 
-            grid.addWidget(QLabel("Serial Number:", group), 2, 0)
-            grid.addWidget(serial_in, 2, 1)
-            grid.addWidget(QLabel("Access Code:", group), 2, 2)
-            grid.addWidget(code_in, 2, 3)
+        grid.addWidget(QLabel("ชื่อแสดงผล:", group), 1, 0)
+        grid.addWidget(name_in, 1, 1)
+        grid.addWidget(QLabel("รุ่นเครื่อง:", group), 1, 2)
+        grid.addWidget(model_in, 1, 3)
 
-            grid.setColumnStretch(1, 1)
-            grid.setColumnStretch(3, 1)
+        grid.addWidget(QLabel("IP Address:", group), 2, 0)
+        grid.addWidget(ip_in, 2, 1)
+        grid.addWidget(QLabel("Serial Number:", group), 2, 2)
+        grid.addWidget(serial_in, 2, 3)
 
-            vbox.addWidget(group)
-            self._printer_widgets.append(
-                _PrinterRowWidgets(
-                    slot_id=slot,
-                    enabled=chk_enabled,
-                    name=name_in,
-                    ip=ip_in,
-                    serial=serial_in,
-                    access_code=code_in,
-                )
+        grid.addWidget(QLabel("Access Code:", group), 3, 0)
+        grid.addWidget(code_in, 3, 1, 1, 3)
+
+        grid.setColumnStretch(1, 1)
+        grid.setColumnStretch(3, 1)
+
+        insert_idx = max(0, self._printers_vbox.count() - 1)
+        self._printers_vbox.insertWidget(insert_idx, group)
+        self._printer_widgets.append(
+            _PrinterRowWidgets(
+                slot_id=p.slot_id,
+                group=group,
+                enabled=chk_enabled,
+                name=name_in,
+                model=model_in,
+                ip=ip_in,
+                serial=serial_in,
+                access_code=code_in,
             )
+        )
+        self._refresh_printer_count()
 
-        vbox.addStretch(1)
-        scroll.setWidget(container)
-        return scroll
+    def _refresh_printer_count(self) -> None:
+        count = len(self._printer_widgets)
+        self._printer_count_lbl.setText(f"เครื่องพิมพ์ทั้งหมด: {count} / {MAX_PRINTERS}")
+        self._add_printer_btn.setEnabled(count < MAX_PRINTERS)
+
+    def _on_add_printer_row(self) -> None:
+        if len(self._printer_widgets) >= MAX_PRINTERS:
+            return
+        used = {w.slot_id for w in self._printer_widgets}
+        next_slot = 1
+        while next_slot in used:
+            next_slot += 1
+        self._add_printer_card(PrinterConfig(slot_id=next_slot, order_index=len(self._printer_widgets) + 1))
+
+    def _on_remove_printer_row(self, group: QGroupBox) -> None:
+        if len(self._printer_widgets) <= MIN_PRINTERS:
+            return
+        self._printer_widgets = [w for w in self._printer_widgets if w.group is not group]
+        self._printers_vbox.removeWidget(group)
+        group.deleteLater()
+        self._refresh_printer_count()
 
     def _populate(self, cfg: AppConfig) -> None:
         self._url_input.setText(cfg.supabase_url)
@@ -239,16 +288,8 @@ class SettingsDialog(QDialog):
         self._chk_start_min.setChecked(cfg.start_minimized)
         self._chk_win_boot.setChecked(cfg.start_on_windows_boot)
 
-        by_slot = {p.slot_id: p for p in cfg.printers}
-        for row in self._printer_widgets:
-            p = by_slot.get(row.slot_id)
-            if p is None:
-                continue
-            row.enabled.setChecked(p.enabled)
-            row.name.setText(p.name)
-            row.ip.setText(p.ip)
-            row.serial.setText(p.serial)
-            row.access_code.setText(p.access_code)
+        for p in cfg.printers:
+            self._add_printer_card(p)
 
     def _toggle_service_key_visibility(self) -> None:
         is_hidden = self._key_input.echoMode() == QLineEdit.EchoMode.Password
@@ -261,7 +302,7 @@ class SettingsDialog(QDialog):
         url = self._url_input.text().strip()
         key = self._key_input.text().strip()
         self._test_btn.setEnabled(False)
-        self._test_status.setStyleSheet("color: #475569;")
+        self._test_status.setStyleSheet("color: #A6A6A6;")
         self._test_status.setText("กำลังตรวจสอบการเชื่อมต่อ Supabase...")
 
         def _run_test() -> None:
@@ -276,18 +317,20 @@ class SettingsDialog(QDialog):
 
     def _on_test_finished(self, ok: bool, message: str) -> None:
         self._test_btn.setEnabled(True)
-        color = "#166534" if ok else "#DC2626"
+        color = "#22C55E" if ok else "#EF4444"
         self._test_status.setStyleSheet(f"color: {color}; font-weight: 600;")
         self._test_status.setText(message)
 
     def _on_save(self) -> None:
         printers: list[PrinterConfig] = []
-        for row in self._printer_widgets:
+        for idx, row in enumerate(self._printer_widgets, start=1):
             printers.append(
                 PrinterConfig(
                     slot_id=row.slot_id,
                     enabled=row.enabled.isChecked(),
                     name=row.name.text().strip(),
+                    model=row.model.text().strip() or "Bambu Lab",
+                    order_index=idx,
                     ip=row.ip.text().strip(),
                     serial=row.serial.text().strip(),
                     access_code=row.access_code.text().strip(),
@@ -303,6 +346,8 @@ class SettingsDialog(QDialog):
             map_offline_to_maintenance=self._chk_offline_maint.isChecked(),
             start_minimized=self._chk_start_min.isChecked(),
             start_on_windows_boot=self._chk_win_boot.isChecked(),
+            theme=self._initial_config.theme,
+            grid_mode=self._initial_config.grid_mode,
             printers=printers,
         ).normalize()
         self.accept()

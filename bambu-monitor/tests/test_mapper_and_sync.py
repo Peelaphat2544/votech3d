@@ -205,7 +205,7 @@ class TestSupabaseSyncAndConfig(unittest.TestCase):
 
             self.assertEqual(loaded.supabase_url, "https://demo.supabase.co")
             self.assertEqual(loaded.sync_interval_seconds, 3)
-            self.assertEqual(len(loaded.printers), 4)
+            self.assertEqual(len(loaded.printers), 1)
             self.assertTrue(loaded.printers[0].enabled)
             self.assertEqual(loaded.printers[0].ip, "192.168.1.50")
 
