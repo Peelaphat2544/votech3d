@@ -27,9 +27,12 @@ const STATUS_BADGE: Record<Printer['status'], { label: string; cls: string; dot:
   },
 };
 
-function getTierIcon(printerId: Printer['id']) {
-  if (printerId === 1 || printerId === 2) return TierFastIcon;
-  if (printerId === 3) return TierMidIcon;
+function getTierIcon(printer: Printer) {
+  if (printer.max_minutes !== null && printer.max_minutes <= 120) return TierFastIcon;
+  if (printer.max_minutes !== null && printer.max_minutes <= 300) return TierMidIcon;
+  if (printer.min_minutes > 120) return TierLongIcon;
+  if (printer.id === 1 || printer.id === 2) return TierFastIcon;
+  if (printer.id === 3) return TierMidIcon;
   return TierLongIcon;
 }
 
@@ -44,10 +47,10 @@ export function PrinterGrid({ printers, queue }: PrinterGridProps) {
   }, []);
 
   return (
-    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
       {printers.map((printer, index) => {
         const badge = STATUS_BADGE[printer.status];
-        const TierIcon = getTierIcon(printer.id);
+        const TierIcon = getTierIcon(printer);
         const approvedJobs = queue
           .filter((q) => q.printer_id === printer.id && q.status === 'approved' && q.start_time)
           .sort(
@@ -95,8 +98,11 @@ export function PrinterGrid({ printers, queue }: PrinterGridProps) {
                   <TierIcon className="h-5 w-5" />
                 </div>
                 <div className="min-w-0">
-                  <h3 className="num-tabular truncate text-sm font-bold text-slate-900">
-                    เครื่องที่ {printer.id}
+                  <h3
+                    title={printer.name}
+                    className="num-tabular truncate text-sm font-bold text-slate-900"
+                  >
+                    {printer.name}
                   </h3>
                   <p className="num-tabular truncate text-xs font-medium text-slate-500">
                     {printer.tier_label}

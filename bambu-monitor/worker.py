@@ -303,15 +303,25 @@ class MonitorManager:
         self,
         config: AppConfig,
         printer_factory: PrinterFactory = _default_printer_factory,
+        on_event: Callable[[MonitorEvent], None] | None = None,
     ) -> None:
         self.config = config
         self.printer_factory = printer_factory
+        self._on_event = on_event
         self.events: queue.Queue[MonitorEvent] = queue.Queue()
         self.sync_client = SupabaseSyncClient(config.supabase_url, config.supabase_service_key)
         self.throttle = SyncThrottle()
         self._workers: list[PrinterMonitorWorker] = []
         self._running = False
         self._lock = threading.Lock()
+
+    def _dispatch(self, event: MonitorEvent) -> None:
+        self.events.put(event)
+        if self._on_event is not None:
+            try:
+                self._on_event(event)
+            except Exception:
+                pass
 
     @property
     def is_running(self) -> bool:
@@ -320,10 +330,10 @@ class MonitorManager:
     def _emit_log(self, message: str) -> None:
         stamp = datetime.now().strftime("%H:%M:%S")
         safe_msg = redact_secrets(message, self.config)
-        self.events.put(MonitorEvent(kind="log", message=f"[{stamp}] {safe_msg}"))
+        self._dispatch(MonitorEvent(kind="log", message=f"[{stamp}] {safe_msg}"))
 
     def _emit_snapshot(self, snapshot: SlotSnapshot) -> None:
-        self.events.put(MonitorEvent(kind="snapshot", slot_id=snapshot.slot_id, snapshot=snapshot))
+        self._dispatch(MonitorEvent(kind="snapshot", slot_id=snapshot.slot_id, snapshot=snapshot))
 
     def update_config(self, config: AppConfig) -> None:
         was_running = self._running
@@ -345,7 +355,7 @@ class MonitorManager:
             self._workers = []
 
             if not self.sync_client.is_configured():
-                self._emit_log("คำเตือน: ยังไม่ได้ตั้งค่า Supabase URL หรือ Service Role Key (จะอ่านค่า LAN อย่างเดียว)")
+                self._emit_log("คำเตือน: ยังไม่ได้ตั้งค่า Supabase URL หรือ Service Role Key ระบบจะอ่านค่าจากเครือข่ายภายในเท่านั้น")
 
             for p_cfg in self.config.printers:
                 worker = PrinterMonitorWorker(
@@ -360,7 +370,7 @@ class MonitorManager:
                 self._workers.append(worker)
                 worker.start()
 
-            self.events.put(MonitorEvent(kind="running", running=True))
+            self._dispatch(MonitorEvent(kind="running", running=True))
             self._emit_log("เริ่มการทำงานระบบติดตามเครื่องพิมพ์ทั้ง 4 เครื่อง")
 
     def stop(self) -> None:
@@ -386,7 +396,7 @@ class MonitorManager:
                     telemetry=PrinterTelemetry(slot_id=p_cfg.slot_id, gcode_state="IDLE"),
                 )
             )
-        self.events.put(MonitorEvent(kind="running", running=False))
+        self._dispatch(MonitorEvent(kind="running", running=False))
         self._emit_log("หยุดการทำงานระบบติดตามเครื่องพิมพ์แล้ว")
 
     def shutdown(self) -> None:

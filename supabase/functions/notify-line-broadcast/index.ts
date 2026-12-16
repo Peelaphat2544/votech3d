@@ -10,6 +10,7 @@ interface BookingRecord {
   student_name: string;
   student_class: string;
   project_title: string;
+  project_name?: string | null;
   option: 'A' | 'B';
   print_mode?: 'self' | 'teacher' | null;
   requested_date?: string | null;
@@ -204,7 +205,9 @@ Deno.serve(async (req: Request) => {
   const teacherLabel =
     record.assigned_teacher_name?.trim() ||
     record.assigned_teacher_email?.trim() ||
-    'ไม่ได้ระบุ';
+    'ไม่ระบุ';
+
+  const projectLabel = record.project_name?.trim() || '';
 
   const filamentLabel = record.filament_type?.trim()
     ? record.filament_color?.trim()
@@ -216,6 +219,7 @@ Deno.serve(async (req: Request) => {
     `ผู้รับผิดชอบ: ${teacherLabel}`,
     'Votech 3D แจ้งเตือนคำขอจองคิวใหม่',
     `ชิ้นงาน: ${record.project_title.trim()}`,
+    ...(projectLabel ? [`โครงการ/รายวิชา: ${projectLabel}`] : []),
     `ผู้จอง: ${record.student_name.trim()} • ${record.student_class.trim()}`,
     `รูปแบบ: ${optionText}`,
     `การพิมพ์: ${printModeText}`,

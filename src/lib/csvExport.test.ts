@@ -27,6 +27,8 @@ const SAMPLE_LOGS: UsageLog[] = [
     student_name: 'นายสมชาย ใจดี',
     classroom: 'ม.5/1',
     project_title: 'เคสเซ็นเซอร์',
+    project_id: 'proj-1',
+    project_name: 'ชิ้นงานในรายวิชาออกแบบและวิทยาการคำนวณ',
     booking_mode: 'ทราบเวลาพิมพ์',
     print_mode: 'self',
     filament_type: 'PLA',
@@ -49,6 +51,8 @@ const SAMPLE_LOGS: UsageLog[] = [
     student_name: 'นางสาวสมหญิง รักเรียน',
     classroom: 'ม.6/2',
     project_title: 'ตัวยึดแขนหุ่นยนต์',
+    project_id: null,
+    project_name: null,
     booking_mode: 'ประเมินเวลาพิมพ์',
     print_mode: 'teacher',
     filament_type: 'PETG',
@@ -75,6 +79,8 @@ describe('csvExport permanent usage_logs & formal mode labels', () => {
   it('builds UTF-8 BOM CSV for permanent usage_logs with formal Thai headers', () => {
     const csv = buildUsageLogsThaiCsvContent(SAMPLE_LOGS, TERMS);
     expect(csv.startsWith('\uFEFF')).toBe(true);
+    expect(csv).toContain('โครงการหรือรายวิชา');
+    expect(csv).toContain('ชิ้นงานในรายวิชาออกแบบและวิทยาการคำนวณ');
     expect(csv).toContain('โหมดการจอง');
     expect(csv).toContain('ชนิดเส้นพลาสติก');
     expect(csv).toContain('ทราบเวลาพิมพ์');
@@ -91,6 +97,8 @@ describe('csvExport permanent usage_logs & formal mode labels', () => {
       student_name: 'นายสมชาย ใจดี',
       student_class: 'ม.5/1',
       project_title: 'เคสเซ็นเซอร์',
+      project_id: 'proj-1',
+      project_name: 'ชิ้นงานในรายวิชาออกแบบและวิทยาการคำนวณ',
       term_id: 'term-1',
       requested_date: '2026-12-16',
       requested_start_time: '09:00',

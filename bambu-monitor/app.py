@@ -1,1112 +1,540 @@
-"""Votech 3D Bambu Lab Printer Monitor — Desktop GUI matching the Votech 3D web theme."""
+"""Votech 3D — Bambu Printer Monitor (PySide6 / Qt 6 Enterprise Desktop GUI)."""
 
 from __future__ import annotations
 
 import argparse
-import ctypes
 import sys
-import threading
-import tkinter as tk
-from pathlib import Path
-from typing import Callable
+from datetime import datetime
 
-import customtkinter as ctk
-from PIL import Image, ImageDraw
+from PySide6.QtCore import QObject, Qt, Signal
+from PySide6.QtGui import QCloseEvent, QFontMetrics, QIcon
+from PySide6.QtWidgets import (
+    QApplication,
+    QFrame,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QMainWindow,
+    QPlainTextEdit,
+    QPushButton,
+    QProgressBar,
+    QSizePolicy,
+    QStatusBar,
+    QVBoxLayout,
+    QWidget,
+)
 
-from _paths import ensure_bambulabs_api_on_path, resource_path
+from _paths import ensure_bambulabs_api_on_path
 
 ensure_bambulabs_api_on_path()
 
-from config import (  # noqa: E402
-    DEFAULT_PRINTER_NAMES,
-    AppConfig,
-    PrinterConfig,
-    get_default_config_path,
-    load_config,
-    save_config,
-)
-from mapper import PrinterTelemetry  # noqa: E402
-from tray import SystemTrayController, set_windows_startup  # noqa: E402
-from worker import MonitorManager, SlotSnapshot  # noqa: E402
+from config import AppConfig, load_config, save_config  # noqa: E402
+from settings_dialog import SettingsDialog  # noqa: E402
+from theme_qss import APP_QSS, STATUS_VISUALS, StatusVisual  # noqa: E402
+from tray import QtSystemTray, load_app_icon, set_windows_startup  # noqa: E402
+from worker import MonitorEvent, MonitorManager, SlotSnapshot  # noqa: E402
 
 
-# Votech 3D Web Palette (from src/styles/theme.css & PrinterGrid.tsx)
-CANVAS_BG = "#F8FAFC"
-CARD_BG = "#FFFFFF"
-SUBTLE_BG = "#F1F5F9"
-STAGE_IDLE_BG = "#F8FAFC"
-STAGE_PRINT_BG = "#EFF6FF"
-STAGE_WARN_BG = "#FFF1F2"
-BORDER_SUBTLE = "#E2E8F0"
-BORDER_STRONG = "#CBD5E1"
-BORDER_BLUE = "#BFDBFE"
-BORDER_ROSE = "#FECDD3"
-ACCENT_BLUE = "#2563EB"
-ACCENT_BLUE_HOVER = "#1D4ED8"
-ACCENT_ROSE = "#E11D48"
-ACCENT_ROSE_HOVER = "#BE123C"
-TEXT_PRIMARY = "#0F172A"
-TEXT_BODY = "#334155"
-TEXT_MUTED = "#64748B"
-
-STATUS_STYLES: dict[str, tuple[str, str, str, str]] = {
-    "available": ("● ว่าง", "#ECFDF5", "#047857", "#A7F3D0"),
-    "printing": ("● กำลังพิมพ์", "#EFF6FF", "#1D4ED8", "#BFDBFE"),
-    "maintenance": ("● ปิดปรับปรุง", "#FFF1F2", "#BE123C", "#FECDD3"),
-    "disabled": ("● ปิดใช้งาน", "#F1F5F9", "#64748B", "#E2E8F0"),
-}
-
-TIER_BADGES: dict[int, str] = {
-    1: "งานด่วน ≤ 2 ชม.",
-    2: "งานด่วน ≤ 2 ชม.",
-    3: "งานกลาง 2–5 ชม.",
-    4: "งานยาว > 5 ชม.",
-}
-
-GCODE_THAI: dict[str, str] = {
-    "IDLE": "พร้อมพิมพ์",
-    "PREPARE": "กำลังเตรียมเครื่อง",
-    "RUNNING": "กำลังพิมพ์",
-    "PAUSE": "หยุดชั่วคราว",
-    "FINISH": "พิมพ์เสร็จแล้ว",
-    "FAILED": "หยุด/ไม่สำเร็จ",
-    "OFFLINE": "ออฟไลน์",
-    "UNKNOWN": "รอข้อมูล",
-}
+MAX_LOG_LINES = 500
 
 
-def _pick_ui_font() -> str:
-    if sys.platform == "win32":
-        return "Leelawadee UI"
-    return "TkDefaultFont"
+class MonitorBridge(QObject):
+    """Thread-safe Qt Signal bridge from MonitorManager worker threads to the GUI thread."""
+
+    snapshot_received = Signal(object)
+    log_received = Signal(str)
+    running_changed = Signal(bool)
+
+    def handle_event(self, event: MonitorEvent) -> None:
+        if event.kind == "snapshot" and event.snapshot is not None:
+            self.snapshot_received.emit(event.snapshot)
+        elif event.kind == "log" and event.message:
+            self.log_received.emit(event.message)
+        elif event.kind == "running" and event.running is not None:
+            self.running_changed.emit(bool(event.running))
 
 
-UI_FONT = _pick_ui_font()
+def _resolve_visual_key(snapshot: SlotSnapshot) -> str:
+    if not snapshot.enabled:
+        return "disabled"
+    tel = snapshot.telemetry
+    if not tel.connected:
+        return "offline"
+    state = (tel.gcode_state or "UNKNOWN").upper()
+    if state in ("RUNNING", "PREPARE", "SLICING"):
+        return "printing"
+    if state == "PAUSE":
+        return "paused"
+    if state == "FAILED":
+        return "failed"
+    if state in ("IDLE", "FINISH"):
+        return "available"
+    return "offline"
 
 
-def _load_brand_logo_image(size: tuple[int, int] = (34, 34)) -> ctk.CTkImage:
-    candidates = [
-        resource_path("assets/votech3d-icon.png"),
-        resource_path("../public/votech3d-logo-icon.png"),
-    ]
-    for path in candidates:
-        if path.exists():
-            try:
-                with Image.open(path) as img:
-                    rgba = img.convert("RGBA")
-                    return ctk.CTkImage(light_image=rgba, dark_image=rgba, size=size)
-            except OSError:
-                continue
-
-    fallback = Image.new("RGBA", (64, 64), (255, 255, 255, 0))
-    draw = ImageDraw.Draw(fallback)
-    draw.rounded_rectangle([(2, 2), (62, 62)], radius=16, fill=(239, 246, 255, 255), outline=(37, 99, 235, 255), width=3)
-    draw.polygon([(14, 18), (32, 46), (50, 18), (41, 18), (32, 34), (23, 18)], fill=(37, 99, 235, 255))
-    return ctk.CTkImage(light_image=fallback, dark_image=fallback, size=size)
+def _format_remaining(minutes: int | None) -> str:
+    if minutes is None or minutes <= 0:
+        return "เหลือ 0 นาที"
+    hours, mins = divmod(int(minutes), 60)
+    if hours > 0:
+        return f"เหลือ {hours} ชม. {mins} นาที"
+    return f"เหลือ {mins} นาที"
 
 
-class MiniPrinterCanvas(tk.Canvas):
-    """Lightweight schematic 3D printer gantry matching Printer3DSvg proportions."""
+class StatusBadge(QFrame):
+    """Compact pill badge with a programmatic colored indicator dot (zero emojis)."""
 
-    def __init__(self, master: tk.Misc, **kwargs: object) -> None:
-        super().__init__(
-            master,
-            width=92,
-            height=64,
-            bg=STAGE_IDLE_BG,
-            highlightthickness=0,
-            bd=0,
-            **kwargs,
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(10, 4, 10, 4)
+        layout.setSpacing(6)
+
+        self._dot = QLabel(self)
+        self._dot.setFixedSize(9, 9)
+
+        self._text = QLabel(self)
+        self._text.setStyleSheet("font-size: 12px; font-weight: 600;")
+
+        layout.addWidget(self._dot)
+        layout.addWidget(self._text)
+        self.set_visual(STATUS_VISUALS["disabled"])
+
+    def set_visual(self, visual: StatusVisual, custom_label: str | None = None) -> None:
+        self.setStyleSheet(
+            f"QFrame {{ background-color: {visual.bg_color}; "
+            f"border: 1px solid {visual.border_color}; border-radius: 12px; }}"
         )
-        self._nozzle_x = 46
-        self._nozzle_dir = 1
-        self._state = "available"
-        self._draw_printer("available")
-
-    def set_visual_state(self, state: str, stage_bg: str) -> None:
-        self.configure(bg=stage_bg)
-        self._state = state
-        if state == "printing":
-            self._nozzle_x += self._nozzle_dir * 4
-            if self._nozzle_x >= 62:
-                self._nozzle_x = 62
-                self._nozzle_dir = -1
-            elif self._nozzle_x <= 30:
-                self._nozzle_x = 30
-                self._nozzle_dir = 1
-        else:
-            self._nozzle_x = 46
-        self._draw_printer(state)
-
-    def _draw_printer(self, state: str) -> None:
-        self.delete("all")
-        accent = (
-            "#2563EB"
-            if state == "printing"
-            else "#E11D48"
-            if state == "maintenance"
-            else "#10B981"
-            if state == "available"
-            else "#94A3B8"
+        self._dot.setStyleSheet(
+            f"background-color: {visual.dot_color}; border-radius: 4px; border: none;"
         )
-        fill_soft = (
-            "#DBEAFE"
-            if state == "printing"
-            else "#FFE4E6"
-            if state == "maintenance"
-            else "#D1FAE5"
-            if state == "available"
-            else "#E2E8F0"
+        self._text.setStyleSheet(
+            f"color: {visual.text_color}; font-size: 12px; font-weight: 600; border: none; background: transparent;"
         )
-
-        # Base bed platform
-        self.create_rectangle(14, 52, 78, 58, fill="#E2E8F0", outline="#94A3B8", width=1)
-        # Gantry frame uprights & top beam
-        self.create_line(20, 52, 20, 10, fill="#475569", width=2.5, capstyle=tk.ROUND)
-        self.create_line(72, 52, 72, 10, fill="#475569", width=2.5, capstyle=tk.ROUND)
-        self.create_line(18, 10, 74, 10, fill="#334155", width=3, capstyle=tk.ROUND)
-        # X-axis gantry rail
-        self.create_line(20, 22, 72, 22, fill="#CBD5E1", width=2)
-        # Moving extruder carriage + nozzle tip
-        nx = self._nozzle_x
-        self.create_rectangle(nx - 7, 16, nx + 7, 27, fill=fill_soft, outline=accent, width=1.6)
-        self.create_polygon(nx - 3, 27, nx + 3, 27, nx, 34, fill=accent, outline=accent)
-        # Printed contour arc on build bed
-        self.create_arc(28, 39, 64, 62, start=0, extent=180, style=tk.PIESLICE, fill=fill_soft, outline=accent, width=1.4)
-        # Glow dot when printing
-        if state == "printing":
-            self.create_oval(nx - 2.5, 34, nx + 2.5, 39, fill="#38BDF8", outline="")
+        self._text.setText(custom_label or visual.label)
 
 
-class PrinterCardFrame(ctk.CTkFrame):
-    """Status card for 1 printer matching the Votech 3D web PrinterGrid cards."""
+class PrinterCard(QFrame):
+    """Symmetrical enterprise card displaying live status, progress, and telemetry for 1 printer."""
 
-    def __init__(self, master: ctk.CTkBaseClass, slot_id: int) -> None:
-        super().__init__(
-            master,
-            fg_color=CARD_BG,
-            border_color=BORDER_SUBTLE,
-            border_width=1,
-            corner_radius=18,
-        )
+    def __init__(self, slot_id: int, default_name: str, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
         self.slot_id = slot_id
-        self.grid_columnconfigure(0, weight=1)
+        self.setObjectName("PrinterCard")
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
 
-        # Row 0: Header (Printer Name + Tier Badge + Live Pill)
-        header = ctk.CTkFrame(self, fg_color="transparent")
-        header.grid(row=0, column=0, sticky="ew", padx=16, pady=(14, 10))
-        header.grid_columnconfigure(0, weight=1)
+        root = QVBoxLayout(self)
+        root.setContentsMargins(18, 16, 18, 16)
+        root.setSpacing(12)
 
-        title_wrap = ctk.CTkFrame(header, fg_color="transparent")
-        title_wrap.grid(row=0, column=0, sticky="w")
+        # Row 1: Printer Name + Status Badge
+        top_row = QHBoxLayout()
+        top_row.setSpacing(10)
 
-        self.title_lbl = ctk.CTkLabel(
-            title_wrap,
-            text=f"เครื่องที่ {slot_id}",
-            font=ctk.CTkFont(family=UI_FONT, size=15, weight="bold"),
-            text_color=TEXT_PRIMARY,
-        )
-        self.title_lbl.pack(anchor="w")
+        title_col = QVBoxLayout()
+        title_col.setSpacing(2)
+        self._name_label = QLabel(default_name, self)
+        self._name_label.setObjectName("CardTitle")
+        self._ip_label = QLabel("ยังไม่ได้ระบุ IP Address", self)
+        self._ip_label.setObjectName("CardMeta")
+        title_col.addWidget(self._name_label)
+        title_col.addWidget(self._ip_label)
 
-        self.sub_lbl = ctk.CTkLabel(
-            title_wrap,
-            text=f"{TIER_BADGES.get(slot_id, '')} • ยังไม่ได้ตั้งค่า IP",
-            font=ctk.CTkFont(family=UI_FONT, size=11),
-            text_color=TEXT_MUTED,
-        )
-        self.sub_lbl.pack(anchor="w")
+        self._badge = StatusBadge(self)
 
-        self.status_badge = ctk.CTkLabel(
-            header,
-            text="● ปิดใช้งาน",
-            font=ctk.CTkFont(family=UI_FONT, size=11, weight="bold"),
-            fg_color="#F1F5F9",
-            text_color="#64748B",
-            corner_radius=999,
-            padx=10,
-            pady=4,
-        )
-        self.status_badge.grid(row=0, column=1, sticky="ne")
+        top_row.addLayout(title_col, 1)
+        top_row.addWidget(self._badge, 0, Qt.AlignmentFlag.AlignTop)
+        root.addLayout(top_row)
 
-        # Row 1: Visual Stage + Live Progress / Temps
-        self.stage = ctk.CTkFrame(
-            self,
-            fg_color=STAGE_IDLE_BG,
-            border_color=BORDER_SUBTLE,
-            border_width=1,
-            corner_radius=14,
-        )
-        self.stage.grid(row=1, column=0, sticky="ew", padx=16, pady=(0, 10))
-        self.stage.grid_columnconfigure(1, weight=1)
+        # Row 2: Progress % + Remaining Time + Smooth ProgressBar
+        prog_header = QHBoxLayout()
+        prog_header.setSpacing(8)
+        self._percent_label = QLabel("0%", self)
+        self._percent_label.setObjectName("MetricValue")
+        self._remaining_label = QLabel("ไม่มีงานพิมพ์", self)
+        self._remaining_label.setObjectName("MetricSubtle")
+        self._remaining_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
 
-        self.schematic = MiniPrinterCanvas(self.stage)
-        self.schematic.grid(row=0, column=0, rowspan=3, padx=(12, 10), pady=10, sticky="w")
+        prog_header.addWidget(self._percent_label)
+        prog_header.addStretch(1)
+        prog_header.addWidget(self._remaining_label)
+        root.addLayout(prog_header)
 
-        self.gcode_lbl = ctk.CTkLabel(
-            self.stage,
-            text="สถานะ LAN: ปิดใช้งาน",
-            font=ctk.CTkFont(family=UI_FONT, size=12, weight="bold"),
-            text_color=TEXT_PRIMARY,
-            anchor="w",
-        )
-        self.gcode_lbl.grid(row=0, column=1, sticky="ew", padx=(0, 12), pady=(10, 2))
+        self._progress_bar = QProgressBar(self)
+        self._progress_bar.setRange(0, 100)
+        self._progress_bar.setValue(0)
+        self._progress_bar.setTextVisible(False)
+        root.addWidget(self._progress_bar)
 
-        self.progress_bar = ctk.CTkProgressBar(
-            self.stage,
-            height=8,
-            corner_radius=999,
-            fg_color="#E2E8F0",
-            progress_color=ACCENT_BLUE,
-        )
-        self.progress_bar.set(0)
-        self.progress_bar.grid(row=1, column=1, sticky="ew", padx=(0, 12), pady=4)
+        # Row 3: Compact Single-Row Telemetry Bar (Nozzle, Bed, Job File)
+        tel_bar = QFrame(self)
+        tel_bar.setObjectName("TelemetryBar")
+        tel_layout = QHBoxLayout(tel_bar)
+        tel_layout.setContentsMargins(10, 7, 10, 7)
+        tel_layout.setSpacing(12)
 
-        self.metrics_lbl = ctk.CTkLabel(
-            self.stage,
-            text="ความคืบหน้า - • เวลาคงเหลือ -",
-            font=ctk.CTkFont(family=UI_FONT, size=11),
-            text_color=TEXT_BODY,
-            anchor="w",
-        )
-        self.metrics_lbl.grid(row=2, column=1, sticky="ew", padx=(0, 12), pady=(0, 10))
+        self._nozzle_label = QLabel("หัวฉีด --.- °C", tel_bar)
+        self._nozzle_label.setObjectName("TelemetryText")
 
-        # Row 2: Telemetry Pills (Temps + Sync Time)
-        temp_row = ctk.CTkFrame(self, fg_color=SUBTLE_BG, corner_radius=10)
-        temp_row.grid(row=2, column=0, sticky="ew", padx=16, pady=(0, 8))
-        temp_row.grid_columnconfigure(0, weight=1)
+        self._bed_label = QLabel("ฐานพิมพ์ --.- °C", tel_bar)
+        self._bed_label.setObjectName("TelemetryText")
 
-        self.temp_lbl = ctk.CTkLabel(
-            temp_row,
-            text="หัวพิมพ์ - °C • ฐานพิมพ์ - °C",
-            font=ctk.CTkFont(family=UI_FONT, size=11),
-            text_color=TEXT_BODY,
-            anchor="w",
-        )
-        self.temp_lbl.grid(row=0, column=0, sticky="w", padx=10, pady=5)
+        self._job_label = QLabel("ไฟล์งาน: -", tel_bar)
+        self._job_label.setObjectName("JobFileText")
+        self._job_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
 
-        self.sync_lbl = ctk.CTkLabel(
-            temp_row,
-            text="ยังไม่เคยซิงก์",
-            font=ctk.CTkFont(family=UI_FONT, size=10),
-            text_color=TEXT_MUTED,
-            anchor="e",
-        )
-        self.sync_lbl.grid(row=0, column=1, sticky="e", padx=10, pady=5)
+        tel_layout.addWidget(self._nozzle_label)
+        tel_layout.addWidget(self._bed_label)
+        tel_layout.addWidget(self._job_label, 1)
+        root.addWidget(tel_bar)
 
-        # Row 3: Job Filename Footer
-        self.footer_lbl = ctk.CTkLabel(
-            self,
-            text="ยังไม่มีชิ้นงานที่กำลังพิมพ์",
-            font=ctk.CTkFont(family=UI_FONT, size=11),
-            text_color=TEXT_MUTED,
-            anchor="w",
-            fg_color="#FFFFFF",
-        )
-        self.footer_lbl.grid(row=3, column=0, sticky="ew", padx=18, pady=(0, 12))
-
-    def apply_snapshot(
-        self,
-        snap: SlotSnapshot,
-        *,
-        map_failed_to_maintenance: bool = False,
-        map_offline_to_maintenance: bool = False,
-    ) -> None:
-        tel: PrinterTelemetry = snap.telemetry
-        tier_text = TIER_BADGES.get(snap.slot_id, "")
-        ip_text = snap.ip if snap.ip else "ยังไม่ได้ตั้งค่า IP"
-        self.title_lbl.configure(text=f"เครื่องที่ {snap.slot_id} • {snap.name}")
-        self.sub_lbl.configure(text=f"{tier_text} • {ip_text}")
-
-        # Determine effective status look
-        if not snap.enabled:
-            visual_status = "disabled"
-        elif not tel.connected:
-            visual_status = "maintenance" if map_offline_to_maintenance else "available"
-        elif tel.gcode_state in ("PREPARE", "RUNNING", "PAUSE"):
-            visual_status = "printing"
-        elif tel.gcode_state == "FAILED" and map_failed_to_maintenance:
-            visual_status = "maintenance"
+    def apply_snapshot(self, snapshot: SlotSnapshot) -> None:
+        self._name_label.setText(snapshot.name or f"เครื่องพิมพ์ {self.slot_id}")
+        if snapshot.ip:
+            self._ip_label.setText(f"IP: {snapshot.ip}")
         else:
-            visual_status = "available"
+            self._ip_label.setText("ยังไม่ได้ระบุ IP Address")
 
-        badge_text, badge_bg, badge_fg, _ = STATUS_STYLES[visual_status]
-        self.status_badge.configure(text=badge_text, fg_color=badge_bg, text_color=badge_fg)
+        visual_key = _resolve_visual_key(snapshot)
+        visual = STATUS_VISUALS[visual_key]
+        self._badge.set_visual(visual)
 
-        if visual_status == "printing":
-            stage_bg, stage_border, bar_color = STAGE_PRINT_BG, BORDER_BLUE, ACCENT_BLUE
-        elif visual_status == "maintenance":
-            stage_bg, stage_border, bar_color = STAGE_WARN_BG, BORDER_ROSE, ACCENT_ROSE
+        tel = snapshot.telemetry
+        pct = int(tel.progress_percent) if tel.progress_percent is not None else 0
+        self._progress_bar.setProperty("state", visual_key)
+        self._progress_bar.style().unpolish(self._progress_bar)
+        self._progress_bar.style().polish(self._progress_bar)
+        self._progress_bar.setValue(max(0, min(100, pct)))
+        self._percent_label.setText(f"{pct:3d}%")
+
+        if visual_key in ("printing", "paused"):
+            self._remaining_label.setText(_format_remaining(tel.remaining_minutes))
+        elif visual_key == "available":
+            self._remaining_label.setText("พร้อมรับงานพิมพ์")
+        elif visual_key == "failed":
+            self._remaining_label.setText("กรุณาตรวจสอบตัวเครื่อง")
+        elif visual_key == "disabled":
+            self._remaining_label.setText("ปิดการติดตามสถานะ")
         else:
-            stage_bg, stage_border, bar_color = STAGE_IDLE_BG, BORDER_SUBTLE, "#94A3B8"
+            self._remaining_label.setText("รอการเชื่อมต่อเครือข่าย")
 
-        self.stage.configure(fg_color=stage_bg, border_color=stage_border)
-        self.progress_bar.configure(progress_color=bar_color)
-        self.schematic.set_visual_state(visual_status, stage_bg)
+        nozzle_txt = f"{tel.nozzle_temp:5.1f} °C" if tel.nozzle_temp is not None else " --.- °C"
+        bed_txt = f"{tel.bed_temp:5.1f} °C" if tel.bed_temp is not None else " --.- °C"
+        self._nozzle_label.setText(f"หัวฉีด {nozzle_txt}")
+        self._bed_label.setText(f"ฐานพิมพ์ {bed_txt}")
 
-        gcode_th = GCODE_THAI.get(tel.gcode_state, tel.gcode_state)
-        self.gcode_lbl.configure(text=f"{snap.connection_label} • {gcode_th}")
-
-        pct = tel.progress_percent
-        if visual_status == "printing" and pct is not None:
-            self.progress_bar.set(max(0.0, min(1.0, pct / 100.0)))
-            rem_text = f"เหลือประมาณ {tel.remaining_minutes} นาที" if tel.remaining_minutes is not None else "กำลังคำนวณเวลา"
-            layer_text = f" • ชั้น {tel.layer_num}/{tel.total_layers}" if tel.total_layers > 0 else ""
-            self.metrics_lbl.configure(text=f"ความคืบหน้า {pct}% • {rem_text}{layer_text}")
-        elif tel.gcode_state == "FINISH":
-            self.progress_bar.set(1.0)
-            self.metrics_lbl.configure(text="พิมพ์เสร็จสมบูรณ์ 100% • พร้อมนำชิ้นงานออก")
-        else:
-            self.progress_bar.set(0.0)
-            self.metrics_lbl.configure(text="ความคืบหน้า - • เวลาคงเหลือ -")
-
-        nozzle_txt = f"{tel.nozzle_temp:.0f}°C" if tel.nozzle_temp is not None else "-"
-        bed_txt = f"{tel.bed_temp:.0f}°C" if tel.bed_temp is not None else "-"
-        self.temp_lbl.configure(text=f"หัวพิมพ์ {nozzle_txt} • ฐานพิมพ์ {bed_txt}")
-
-        if snap.last_sync_error:
-            self.sync_lbl.configure(text="ซิงก์ผิดพลาด", text_color=ACCENT_ROSE)
-            self.footer_lbl.configure(text=snap.last_sync_error, text_color=ACCENT_ROSE)
-        else:
-            self.sync_lbl.configure(
-                text=f"ซิงก์ล่าสุด {snap.last_sync_at}" if snap.last_sync_at else "ยังไม่เคยซิงก์",
-                text_color=TEXT_MUTED,
-            )
-            if tel.job_name and visual_status == "printing":
-                self.footer_lbl.configure(text=f"ไฟล์ที่พิมพ์: {tel.job_name}", text_color=ACCENT_BLUE)
-            elif tel.job_name and tel.gcode_state == "FINISH":
-                self.footer_lbl.configure(text=f"งานล่าสุด: {tel.job_name}", text_color="#047857")
-            else:
-                self.footer_lbl.configure(text="ยังไม่มีชิ้นงานที่กำลังพิมพ์", text_color=TEXT_MUTED)
+        raw_job = tel.job_name or "-"
+        metrics = QFontMetrics(self._job_label.font())
+        elided = metrics.elidedText(raw_job, Qt.TextElideMode.ElideMiddle, 200)
+        self._job_label.setText(f"ไฟล์งาน: {elided}")
+        self._job_label.setToolTip(raw_job if raw_job != "-" else "")
 
 
-class VotechMonitorApp(ctk.CTk):
-    """Main Votech 3D Bambu Monitor application window."""
+class MainWindow(QMainWindow):
+    """Standardized 3-zone enterprise window: Header Bar, 2x2 Printer Grid + Log, Status Bar."""
 
     def __init__(self, *, start_minimized: bool = False) -> None:
-        super().__init__(fg_color=CANVAS_BG)
-        ctk.set_appearance_mode("light")
+        super().__init__()
+        self._config: AppConfig = load_config()
+        self._bridge = MonitorBridge(self)
+        self._manager = MonitorManager(self._config, on_event=self._bridge.handle_event)
+        self._cards: dict[int, PrinterCard] = {}
+        self._online_slots: set[int] = set()
+        self._last_sync_time: str = "-"
+        self._force_quit = False
 
-        self.config_data: AppConfig = load_config()
-        self.manager = MonitorManager(self.config_data)
-        self._tray_notified = False
-        self._exiting = False
-        self._active_tab = "dashboard"
+        self.setWindowTitle("Votech 3D — Bambu Printer Monitor")
+        self.setMinimumSize(940, 620)
+        self.resize(1040, 680)
 
-        self.title("Votech 3D • ระบบติดตามเครื่องพิมพ์ 3 มิติ")
-        self.geometry("1120x780")
-        self.minsize(900, 650)
+        app_icon: QIcon = load_app_icon()
+        self.setWindowIcon(app_icon)
 
-        self.after(250, self._apply_window_icon)
-        self.protocol("WM_DELETE_WINDOW", self._handle_close_to_tray)
+        self._build_ui(app_icon)
+        self._connect_signals()
+        self._refresh_supabase_badge()
+        self._apply_config_to_cards()
 
-        self.grid_columnconfigure(0, weight=1)
-        self.grid_rowconfigure(1, weight=1)
-
-        self._build_navbar()
-        self._build_pages()
-        self._load_config_into_form()
-        self._render_initial_slots()
-
-        self.tray = SystemTrayController(
-            on_show=lambda: self.after(0, self.show_window),
-            on_toggle_sync=lambda: self.after(0, self.toggle_sync),
-            on_quit=lambda: self.after(0, self.quit_app),
-            is_syncing=lambda: self.manager.is_running,
-        )
-        self.tray.start()
-
-        self.after(150, self._poll_events)
-
-        if start_minimized or self.config_data.start_minimized:
-            self.withdraw()
-            if self.config_data.supabase_url and self.config_data.supabase_service_key:
-                self.after(300, self.manager.start)
-
-    def _apply_window_icon(self) -> None:
-        ico = resource_path("assets/votech3d.ico")
-        if ico.exists():
-            try:
-                self.iconbitmap(str(ico))
-            except Exception:
-                pass
-
-    def _build_navbar(self) -> None:
-        nav = ctk.CTkFrame(
+        self._tray = QtSystemTray(
             self,
-            fg_color=CARD_BG,
-            border_color=BORDER_SUBTLE,
-            border_width=1,
-            corner_radius=0,
-            height=68,
+            icon=app_icon,
+            on_show=self._restore_from_tray,
+            on_toggle_sync=self._toggle_monitoring,
+            on_quit=self._quit_application,
         )
-        nav.grid(row=0, column=0, sticky="ew")
-        nav.grid_columnconfigure(1, weight=1)
 
-        # Left Brand
-        brand = ctk.CTkFrame(nav, fg_color="transparent")
-        brand.grid(row=0, column=0, padx=(20, 12), pady=12, sticky="w")
+        # Auto-start monitoring if at least one printer is enabled and configured
+        if any(p.enabled and p.has_credentials() for p in self._config.printers):
+            self._manager.start()
 
-        logo_img = _load_brand_logo_image((34, 34))
-        self.nav_logo = ctk.CTkLabel(brand, text="", image=logo_img)
-        self.nav_logo.grid(row=0, column=0, rowspan=2, padx=(0, 10))
-
-        ctk.CTkLabel(
-            brand,
-            text="Votech 3D",
-            font=ctk.CTkFont(family=UI_FONT, size=18, weight="bold"),
-            text_color=TEXT_PRIMARY,
-        ).grid(row=0, column=1, sticky="sw")
-
-        ctk.CTkLabel(
-            brand,
-            text="Bambu Lab LAN Monitor",
-            font=ctk.CTkFont(family=UI_FONT, size=11),
-            text_color=ACCENT_BLUE,
-        ).grid(row=1, column=1, sticky="nw")
-
-        # Center Pill Tabs
-        self.tab_buttons: dict[str, ctk.CTkButton] = {}
-        tabs_wrap = ctk.CTkFrame(nav, fg_color=SUBTLE_BG, corner_radius=12, border_color=BORDER_SUBTLE, border_width=1)
-        tabs_wrap.grid(row=0, column=1, pady=12)
-
-        for idx, (tab_id, label) in enumerate(
-            [
-                ("dashboard", "สถานะเครื่องพิมพ์"),
-                ("settings", "ตั้งค่าระบบ"),
-                ("logs", "บันทึกเหตุการณ์"),
-            ]
-        ):
-            btn = ctk.CTkButton(
-                tabs_wrap,
-                text=label,
-                font=ctk.CTkFont(family=UI_FONT, size=13, weight="bold"),
-                height=34,
-                corner_radius=10,
-                command=lambda tid=tab_id: self._switch_tab(tid),
-            )
-            btn.grid(row=0, column=idx, padx=3, pady=3)
-            self.tab_buttons[tab_id] = btn
-
-        # Right Action Buttons
-        actions = ctk.CTkFrame(nav, fg_color="transparent")
-        actions.grid(row=0, column=2, padx=(12, 20), pady=12, sticky="e")
-
-        self.tray_btn = ctk.CTkButton(
-            actions,
-            text="ซ่อนลงถาดระบบ",
-            font=ctk.CTkFont(family=UI_FONT, size=12, weight="bold"),
-            fg_color="#FFFFFF",
-            hover_color="#F1F5F9",
-            text_color=TEXT_BODY,
-            border_color=BORDER_STRONG,
-            border_width=1,
-            corner_radius=12,
-            height=38,
-            width=124,
-            command=self._handle_close_to_tray,
-        )
-        self.tray_btn.grid(row=0, column=0, padx=(0, 8))
-
-        self.toggle_btn = ctk.CTkButton(
-            actions,
-            text="เริ่มซิงก์สถานะ",
-            font=ctk.CTkFont(family=UI_FONT, size=12, weight="bold"),
-            fg_color=ACCENT_BLUE,
-            hover_color=ACCENT_BLUE_HOVER,
-            text_color="#FFFFFF",
-            corner_radius=12,
-            height=38,
-            width=138,
-            command=self.toggle_sync,
-        )
-        self.toggle_btn.grid(row=0, column=1)
-
-    def _build_pages(self) -> None:
-        self.container = ctk.CTkFrame(self, fg_color="transparent")
-        self.container.grid(row=1, column=0, sticky="nsew", padx=20, pady=16)
-        self.container.grid_columnconfigure(0, weight=1)
-        self.container.grid_rowconfigure(0, weight=1)
-
-        # Page 1: Dashboard
-        self.page_dashboard = ctk.CTkFrame(self.container, fg_color="transparent")
-        self.page_dashboard.grid_columnconfigure(0, weight=1)
-        self.page_dashboard.grid_columnconfigure(1, weight=1)
-        self.page_dashboard.grid_rowconfigure(1, weight=1)
-        self.page_dashboard.grid_rowconfigure(2, weight=1)
-
-        summary_card = ctk.CTkFrame(
-            self.page_dashboard,
-            fg_color=CARD_BG,
-            border_color=BORDER_SUBTLE,
-            border_width=1,
-            corner_radius=16,
-        )
-        summary_card.grid(row=0, column=0, columnspan=2, sticky="ew", pady=(0, 14))
-        summary_card.grid_columnconfigure(0, weight=1)
-
-        self.summary_title = ctk.CTkLabel(
-            summary_card,
-            text="สถานะระบบซิงก์: พร้อมเริ่มการทำงาน",
-            font=ctk.CTkFont(family=UI_FONT, size=14, weight="bold"),
-            text_color=TEXT_PRIMARY,
-        )
-        self.summary_title.grid(row=0, column=0, sticky="w", padx=16, pady=(10, 2))
-
-        self.summary_sub = ctk.CTkLabel(
-            summary_card,
-            text="เชื่อมต่อเครื่องพิมพ์ผ่านเครือข่าย LAN พอร์ต 8883 เพื่ออัปเดตหน้าเว็บ Votech 3D อัตโนมัติ",
-            font=ctk.CTkFont(family=UI_FONT, size=11),
-            text_color=TEXT_MUTED,
-        )
-        self.summary_sub.grid(row=1, column=0, sticky="w", padx=16, pady=(0, 10))
-
-        self.test_conn_btn = ctk.CTkButton(
-            summary_card,
-            text="ทดสอบ Supabase",
-            font=ctk.CTkFont(family=UI_FONT, size=12, weight="bold"),
-            fg_color="#EFF6FF",
-            hover_color="#DBEAFE",
-            text_color=ACCENT_BLUE,
-            border_color=BORDER_BLUE,
-            border_width=1,
-            corner_radius=10,
-            height=34,
-            width=136,
-            command=self._run_supabase_test,
-        )
-        self.test_conn_btn.grid(row=0, column=1, rowspan=2, padx=16, pady=10, sticky="e")
-
-        self.printer_cards: dict[int, PrinterCardFrame] = {}
-        positions = {1: (1, 0), 2: (1, 1), 3: (2, 0), 4: (2, 1)}
-        for slot_id in range(1, 5):
-            r, c = positions[slot_id]
-            card = PrinterCardFrame(self.page_dashboard, slot_id)
-            padx = (0, 7) if c == 0 else (7, 0)
-            pady = (0, 7) if r == 1 else (7, 0)
-            card.grid(row=r, column=c, sticky="nsew", padx=padx, pady=pady)
-            self.printer_cards[slot_id] = card
-
-        # Page 2: Settings
-        self.page_settings = ctk.CTkScrollableFrame(
-            self.container,
-            fg_color="transparent",
-            scrollbar_button_color="#CBD5E1",
-            scrollbar_button_hover_color="#94A3B8",
-        )
-        self.page_settings.grid_columnconfigure(0, weight=1)
-        self._build_settings_widgets()
-
-        # Page 3: Logs
-        self.page_logs = ctk.CTkFrame(
-            self.container,
-            fg_color=CARD_BG,
-            border_color=BORDER_SUBTLE,
-            border_width=1,
-            corner_radius=18,
-        )
-        self.page_logs.grid_columnconfigure(0, weight=1)
-        self.page_logs.grid_rowconfigure(1, weight=1)
-
-        logs_header = ctk.CTkFrame(self.page_logs, fg_color="transparent")
-        logs_header.grid(row=0, column=0, sticky="ew", padx=18, pady=(14, 8))
-        logs_header.grid_columnconfigure(0, weight=1)
-
-        ctk.CTkLabel(
-            logs_header,
-            text="บันทึกเหตุการณ์ระบบซิงก์",
-            font=ctk.CTkFont(family=UI_FONT, size=15, weight="bold"),
-            text_color=TEXT_PRIMARY,
-        ).grid(row=0, column=0, sticky="w")
-
-        ctk.CTkButton(
-            logs_header,
-            text="ล้างบันทึก",
-            font=ctk.CTkFont(family=UI_FONT, size=11, weight="bold"),
-            fg_color=SUBTLE_BG,
-            hover_color="#E2E8F0",
-            text_color=TEXT_BODY,
-            corner_radius=10,
-            height=30,
-            width=90,
-            command=self._clear_logs,
-        ).grid(row=0, column=1, sticky="e")
-
-        self.log_box = ctk.CTkTextbox(
-            self.page_logs,
-            fg_color="#F8FAFC",
-            text_color=TEXT_BODY,
-            border_color=BORDER_SUBTLE,
-            border_width=1,
-            corner_radius=12,
-            font=ctk.CTkFont(family="Consolas" if sys.platform == "win32" else UI_FONT, size=12),
-            state="disabled",
-        )
-        self.log_box.grid(row=1, column=0, sticky="nsew", padx=18, pady=(0, 16))
-
-        self._switch_tab("dashboard")
-
-    def _build_settings_widgets(self) -> None:
-        # Card A: Supabase Connection
-        supa_card = ctk.CTkFrame(
-            self.page_settings,
-            fg_color=CARD_BG,
-            border_color=BORDER_SUBTLE,
-            border_width=1,
-            corner_radius=18,
-        )
-        supa_card.grid(row=0, column=0, sticky="ew", pady=(0, 14))
-        supa_card.grid_columnconfigure(1, weight=1)
-
-        ctk.CTkLabel(
-            supa_card,
-            text="การเชื่อมต่อฐานข้อมูล Supabase",
-            font=ctk.CTkFont(family=UI_FONT, size=15, weight="bold"),
-            text_color=TEXT_PRIMARY,
-        ).grid(row=0, column=0, columnspan=3, sticky="w", padx=18, pady=(14, 8))
-
-        ctk.CTkLabel(
-            supa_card, text="Supabase URL", font=ctk.CTkFont(family=UI_FONT, size=12, weight="bold"), text_color=TEXT_BODY
-        ).grid(row=1, column=0, sticky="w", padx=18, pady=6)
-        self.supabase_url_entry = ctk.CTkEntry(
-            supa_card,
-            placeholder_text="https://<project-ref>.supabase.co",
-            height=36,
-            corner_radius=10,
-            border_color=BORDER_STRONG,
-        )
-        self.supabase_url_entry.grid(row=1, column=1, columnspan=2, sticky="ew", padx=(8, 18), pady=6)
-
-        ctk.CTkLabel(
-            supa_card, text="Service Role Key", font=ctk.CTkFont(family=UI_FONT, size=12, weight="bold"), text_color=TEXT_BODY
-        ).grid(row=2, column=0, sticky="w", padx=18, pady=6)
-        self.service_key_entry = ctk.CTkEntry(
-            supa_card,
-            placeholder_text="eyJhbGciOi... หรือ sb_secret_...",
-            show="*",
-            height=36,
-            corner_radius=10,
-            border_color=BORDER_STRONG,
-        )
-        self.service_key_entry.grid(row=2, column=1, sticky="ew", padx=(8, 8), pady=6)
-
-        self._show_key = False
-        self.toggle_key_btn = ctk.CTkButton(
-            supa_card,
-            text="แสดง",
-            width=72,
-            height=36,
-            corner_radius=10,
-            fg_color=SUBTLE_BG,
-            hover_color="#E2E8F0",
-            text_color=TEXT_BODY,
-            command=self._toggle_service_key_visibility,
-        )
-        self.toggle_key_btn.grid(row=2, column=2, padx=(0, 18), pady=6)
-
-        # Timing & Behavior Row
-        timing_row = ctk.CTkFrame(supa_card, fg_color="transparent")
-        timing_row.grid(row=3, column=0, columnspan=3, sticky="ew", padx=18, pady=(4, 14))
-
-        ctk.CTkLabel(
-            timing_row, text="ความถี่ซิงก์อัตโนมัติในหน่วยวินาที", font=ctk.CTkFont(family=UI_FONT, size=12), text_color=TEXT_BODY
-        ).pack(side="left", padx=(0, 8))
-        self.sync_interval_entry = ctk.CTkEntry(timing_row, width=70, height=34, corner_radius=8)
-        self.sync_interval_entry.pack(side="left", padx=(0, 18))
-
-        ctk.CTkLabel(
-            timing_row, text="รอก่อนถือว่าออฟไลน์ในหน่วยวินาที", font=ctk.CTkFont(family=UI_FONT, size=12), text_color=TEXT_BODY
-        ).pack(side="left", padx=(0, 8))
-        self.offline_grace_entry = ctk.CTkEntry(timing_row, width=70, height=34, corner_radius=8)
-        self.offline_grace_entry.pack(side="left")
-
-        # Card B: Mapping & Startup Options
-        opt_card = ctk.CTkFrame(
-            self.page_settings,
-            fg_color=CARD_BG,
-            border_color=BORDER_SUBTLE,
-            border_width=1,
-            corner_radius=18,
-        )
-        opt_card.grid(row=1, column=0, sticky="ew", pady=(0, 14))
-        opt_card.grid_columnconfigure(0, weight=1)
-        opt_card.grid_columnconfigure(1, weight=1)
-
-        ctk.CTkLabel(
-            opt_card,
-            text="ตัวเลือกสถานะและเปิดโปรแกรมอัตโนมัติ",
-            font=ctk.CTkFont(family=UI_FONT, size=15, weight="bold"),
-            text_color=TEXT_PRIMARY,
-        ).grid(row=0, column=0, columnspan=2, sticky="w", padx=18, pady=(14, 8))
-
-        self.var_failed_maint = tk.BooleanVar(value=False)
-        self.var_offline_maint = tk.BooleanVar(value=False)
-        self.var_start_min = tk.BooleanVar(value=False)
-        self.var_win_boot = tk.BooleanVar(value=False)
-
-        ctk.CTkCheckBox(
-            opt_card,
-            text="เปลี่ยนสถานะเป็น ปิดปรับปรุง เมื่อพิมพ์ล้มเหลวหรือหยุดกลางคัน",
-            variable=self.var_failed_maint,
-            font=ctk.CTkFont(family=UI_FONT, size=12),
-            fg_color=ACCENT_BLUE,
-        ).grid(row=1, column=0, sticky="w", padx=18, pady=6)
-
-        ctk.CTkCheckBox(
-            opt_card,
-            text="เปลี่ยนสถานะเป็น ปิดปรับปรุง เมื่อปิดเครื่องพิมพ์ออฟไลน์",
-            variable=self.var_offline_maint,
-            font=ctk.CTkFont(family=UI_FONT, size=12),
-            fg_color=ACCENT_BLUE,
-        ).grid(row=1, column=1, sticky="w", padx=18, pady=6)
-
-        ctk.CTkCheckBox(
-            opt_card,
-            text="เปิดโปรแกรมอัตโนมัติเมื่อเปิดเครื่อง Windows",
-            variable=self.var_win_boot,
-            font=ctk.CTkFont(family=UI_FONT, size=12),
-            fg_color=ACCENT_BLUE,
-        ).grid(row=2, column=0, sticky="w", padx=18, pady=(6, 14))
-
-        ctk.CTkCheckBox(
-            opt_card,
-            text="พับหน้าต่างลงถาดระบบทันทีเมื่อเปิดโปรแกรม",
-            variable=self.var_start_min,
-            font=ctk.CTkFont(family=UI_FONT, size=12),
-            fg_color=ACCENT_BLUE,
-        ).grid(row=2, column=1, sticky="w", padx=18, pady=(6, 14))
-
-        # Card C: 4 Printer Slots
-        printers_card = ctk.CTkFrame(
-            self.page_settings,
-            fg_color=CARD_BG,
-            border_color=BORDER_SUBTLE,
-            border_width=1,
-            corner_radius=18,
-        )
-        printers_card.grid(row=2, column=0, sticky="ew", pady=(0, 14))
-        printers_card.grid_columnconfigure(0, weight=1)
-
-        ctk.CTkLabel(
-            printers_card,
-            text="ตั้งค่าเครื่องพิมพ์ Bambu Lab ในเครือข่าย LAN พอร์ต 8883 ทั้ง 4 เครื่อง",
-            font=ctk.CTkFont(family=UI_FONT, size=15, weight="bold"),
-            text_color=TEXT_PRIMARY,
-        ).grid(row=0, column=0, sticky="w", padx=18, pady=(14, 10))
-
-        self.printer_form_vars: dict[int, dict[str, object]] = {}
-        for idx, slot_id in enumerate(range(1, 5), start=1):
-            row_box = ctk.CTkFrame(
-                printers_card,
-                fg_color=STAGE_IDLE_BG,
-                border_color=BORDER_SUBTLE,
-                border_width=1,
-                corner_radius=14,
-            )
-            row_box.grid(row=idx, column=0, sticky="ew", padx=18, pady=(0, 10))
-            row_box.grid_columnconfigure(1, weight=1)
-            row_box.grid_columnconfigure(2, weight=1)
-            row_box.grid_columnconfigure(3, weight=1)
-
-            enabled_var = tk.BooleanVar(value=False)
-            sw = ctk.CTkSwitch(
-                row_box,
-                text=f"เครื่องที่ {slot_id} • {TIER_BADGES[slot_id]}",
-                variable=enabled_var,
-                font=ctk.CTkFont(family=UI_FONT, size=12, weight="bold"),
-                progress_color=ACCENT_BLUE,
-            )
-            sw.grid(row=0, column=0, columnspan=4, sticky="w", padx=12, pady=(10, 6))
-
-            name_entry = ctk.CTkEntry(row_box, placeholder_text="ชื่อเครื่องพิมพ์", height=34, corner_radius=8)
-            ip_entry = ctk.CTkEntry(row_box, placeholder_text="IP เช่น 192.168.1.101", height=34, corner_radius=8)
-            serial_entry = ctk.CTkEntry(row_box, placeholder_text="Serial Number", height=34, corner_radius=8)
-            access_entry = ctk.CTkEntry(row_box, placeholder_text="LAN Access Code 8 หลัก", show="*", height=34, corner_radius=8)
-
-            name_entry.grid(row=1, column=0, sticky="ew", padx=(12, 6), pady=(0, 10))
-            ip_entry.grid(row=1, column=1, sticky="ew", padx=6, pady=(0, 10))
-            serial_entry.grid(row=1, column=2, sticky="ew", padx=6, pady=(0, 10))
-            access_entry.grid(row=1, column=3, sticky="ew", padx=(6, 12), pady=(0, 10))
-
-            self.printer_form_vars[slot_id] = {
-                "enabled": enabled_var,
-                "name": name_entry,
-                "ip": ip_entry,
-                "serial": serial_entry,
-                "access_code": access_entry,
-            }
-
-        # Footer Save Bar
-        save_bar = ctk.CTkFrame(self.page_settings, fg_color="transparent")
-        save_bar.grid(row=3, column=0, sticky="ew", pady=(0, 10))
-        save_bar.grid_columnconfigure(0, weight=1)
-
-        self.save_status_lbl = ctk.CTkLabel(
-            save_bar,
-            text=f"บันทึกการตั้งค่าไว้ที่เครื่องนี้: {get_default_config_path()}",
-            font=ctk.CTkFont(family=UI_FONT, size=11),
-            text_color=TEXT_MUTED,
-        )
-        self.save_status_lbl.grid(row=0, column=0, sticky="w")
-
-        ctk.CTkButton(
-            save_bar,
-            text="บันทึกการตั้งค่า",
-            font=ctk.CTkFont(family=UI_FONT, size=13, weight="bold"),
-            fg_color=ACCENT_BLUE,
-            hover_color=ACCENT_BLUE_HOVER,
-            corner_radius=12,
-            height=40,
-            width=164,
-            command=self._save_form_config,
-        ).grid(row=0, column=1, sticky="e")
-
-    def _switch_tab(self, tab_id: str) -> None:
-        self._active_tab = tab_id
-        for tid, btn in self.tab_buttons.items():
-            if tid == tab_id:
-                btn.configure(fg_color=CARD_BG, hover_color=CARD_BG, text_color=ACCENT_BLUE)
+        if start_minimized or self._config.start_minimized:
+            if self._tray.is_active:
+                self.hide()
             else:
-                btn.configure(fg_color="transparent", hover_color="#E2E8F0", text_color=TEXT_BODY)
+                self.showMinimized()
 
-        self.page_dashboard.grid_forget()
-        self.page_settings.grid_forget()
-        self.page_logs.grid_forget()
+    def _build_ui(self, app_icon: QIcon) -> None:
+        central = QWidget(self)
+        self.setCentralWidget(central)
 
-        if tab_id == "dashboard":
-            self.page_dashboard.grid(row=0, column=0, sticky="nsew")
-        elif tab_id == "settings":
-            self.page_settings.grid(row=0, column=0, sticky="nsew")
+        main_layout = QVBoxLayout(central)
+        main_layout.setContentsMargins(0, 0, 0, 0)
+        main_layout.setSpacing(0)
+
+        # === Zone 1: Header Bar ===
+        header = QFrame(central)
+        header.setObjectName("HeaderBar")
+        header_layout = QHBoxLayout(header)
+        header_layout.setContentsMargins(20, 14, 20, 14)
+        header_layout.setSpacing(12)
+
+        icon_label = QLabel(header)
+        icon_label.setPixmap(app_icon.pixmap(32, 32))
+        header_layout.addWidget(icon_label)
+
+        title_col = QVBoxLayout()
+        title_col.setSpacing(1)
+        title_lbl = QLabel("Votech 3D — Bambu Printer Monitor", header)
+        title_lbl.setObjectName("AppTitle")
+        subtitle_lbl = QLabel("ระบบติดตามสถานะเครื่องพิมพ์ 3 มิติและส่งข้อมูลขึ้นระบบแบบเรียลไทม์", header)
+        subtitle_lbl.setObjectName("AppSubtitle")
+        title_col.addWidget(title_lbl)
+        title_col.addWidget(subtitle_lbl)
+        header_layout.addLayout(title_col)
+
+        header_layout.addStretch(1)
+
+        self._supabase_badge = StatusBadge(header)
+        header_layout.addWidget(self._supabase_badge)
+
+        self._toggle_btn = QPushButton("เริ่มการเชื่อมต่อ", header)
+        self._toggle_btn.setObjectName("PrimaryButton")
+        self._toggle_btn.setMinimumWidth(148)
+        self._toggle_btn.clicked.connect(self._toggle_monitoring)
+        header_layout.addWidget(self._toggle_btn)
+
+        self._settings_btn = QPushButton("ตั้งค่าระบบ", header)
+        self._settings_btn.setMinimumWidth(112)
+        self._settings_btn.clicked.connect(self._open_settings)
+        header_layout.addWidget(self._settings_btn)
+
+        main_layout.addWidget(header)
+
+        # === Zone 2: Main 2x2 Printer Grid + Collapsible Log Panel ===
+        body = QWidget(central)
+        body_layout = QVBoxLayout(body)
+        body_layout.setContentsMargins(20, 18, 20, 16)
+        body_layout.setSpacing(14)
+
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(14)
+        grid.setVerticalSpacing(14)
+
+        for idx, p_cfg in enumerate(self._config.printers):
+            card = PrinterCard(p_cfg.slot_id, p_cfg.name, body)
+            self._cards[p_cfg.slot_id] = card
+            grid.addWidget(card, idx // 2, idx % 2)
+
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1)
+        grid.setRowStretch(0, 1)
+        grid.setRowStretch(1, 1)
+        body_layout.addLayout(grid, 1)
+
+        # Collapsible Log Panel (hidden by default)
+        self._log_panel = QFrame(body)
+        self._log_panel.setObjectName("LogPanel")
+        log_layout = QVBoxLayout(self._log_panel)
+        log_layout.setContentsMargins(12, 10, 12, 10)
+        log_layout.setSpacing(6)
+
+        log_header = QHBoxLayout()
+        log_title = QLabel("บันทึกการทำงานของระบบ", self._log_panel)
+        log_title.setStyleSheet("font-size: 12px; font-weight: 600; color: #334155;")
+        clear_log_btn = QPushButton("ล้างบันทึก", self._log_panel)
+        clear_log_btn.setObjectName("SubtleToggle")
+        clear_log_btn.clicked.connect(self._clear_logs)
+        log_header.addWidget(log_title)
+        log_header.addStretch(1)
+        log_header.addWidget(clear_log_btn)
+        log_layout.addLayout(log_header)
+
+        self._log_viewer = QPlainTextEdit(self._log_panel)
+        self._log_viewer.setObjectName("LogViewer")
+        self._log_viewer.setReadOnly(True)
+        self._log_viewer.setMaximumBlockCount(MAX_LOG_LINES)
+        self._log_viewer.setFixedHeight(150)
+        log_layout.addWidget(self._log_viewer)
+
+        self._log_panel.setVisible(False)
+        body_layout.addWidget(self._log_panel, 0)
+
+        main_layout.addWidget(body, 1)
+
+        # === Zone 3: Bottom Status Bar ===
+        status_bar = QStatusBar(self)
+        status_bar.setSizeGripEnabled(False)
+        self.setStatusBar(status_bar)
+
+        self._sync_status_lbl = QLabel("อัปเดตล่าสุด: -", status_bar)
+        self._online_count_lbl = QLabel("เชื่อมต่อแล้ว 0 / 4 เครื่อง", status_bar)
+        self._log_toggle_btn = QPushButton("แสดงบันทึกการทำงาน", status_bar)
+        self._log_toggle_btn.setObjectName("SubtleToggle")
+        self._log_toggle_btn.clicked.connect(self._toggle_log_panel)
+
+        status_bar.addWidget(self._sync_status_lbl)
+        status_bar.addWidget(QLabel("  |  ", status_bar))
+        status_bar.addWidget(self._online_count_lbl)
+        status_bar.addPermanentWidget(self._log_toggle_btn)
+
+    def _connect_signals(self) -> None:
+        self._bridge.snapshot_received.connect(
+            self._on_snapshot, Qt.ConnectionType.QueuedConnection
+        )
+        self._bridge.log_received.connect(
+            self._on_log, Qt.ConnectionType.QueuedConnection
+        )
+        self._bridge.running_changed.connect(
+            self._on_running_changed, Qt.ConnectionType.QueuedConnection
+        )
+
+    def _refresh_supabase_badge(self) -> None:
+        configured = bool(self._config.supabase_url and self._config.supabase_service_key)
+        if configured:
+            self._supabase_badge.set_visual(STATUS_VISUALS["available"], "Supabase พร้อมเชื่อมต่อ")
         else:
-            self.page_logs.grid(row=0, column=0, sticky="nsew")
+            self._supabase_badge.set_visual(STATUS_VISUALS["offline"], "ยังไม่ได้ตั้งค่า Supabase")
 
-    def _toggle_service_key_visibility(self) -> None:
-        self._show_key = not self._show_key
-        self.service_key_entry.configure(show="" if self._show_key else "*")
-        self.toggle_key_btn.configure(text="ซ่อน" if self._show_key else "แสดง")
-
-    def _load_config_into_form(self) -> None:
-        cfg = self.config_data
-        self.supabase_url_entry.delete(0, tk.END)
-        self.supabase_url_entry.insert(0, cfg.supabase_url)
-
-        self.service_key_entry.delete(0, tk.END)
-        self.service_key_entry.insert(0, cfg.supabase_service_key)
-
-        self.sync_interval_entry.delete(0, tk.END)
-        self.sync_interval_entry.insert(0, str(cfg.sync_interval_seconds))
-
-        self.offline_grace_entry.delete(0, tk.END)
-        self.offline_grace_entry.insert(0, str(cfg.offline_grace_seconds))
-
-        self.var_failed_maint.set(cfg.map_failed_to_maintenance)
-        self.var_offline_maint.set(cfg.map_offline_to_maintenance)
-        self.var_start_min.set(cfg.start_minimized)
-        self.var_win_boot.set(cfg.start_on_windows_boot)
-
-        for p_cfg in cfg.printers:
-            widgets = self.printer_form_vars[p_cfg.slot_id]
-            widgets["enabled"].set(p_cfg.enabled)  # type: ignore[attr-defined]
-            for field_name, val in (
-                ("name", p_cfg.name or DEFAULT_PRINTER_NAMES[p_cfg.slot_id]),
-                ("ip", p_cfg.ip),
-                ("serial", p_cfg.serial),
-                ("access_code", p_cfg.access_code),
-            ):
-                entry = widgets[field_name]
-                entry.delete(0, tk.END)  # type: ignore[attr-defined]
-                entry.insert(0, val)  # type: ignore[attr-defined]
-
-    def _save_form_config(self) -> None:
-        printers: list[PrinterConfig] = []
-        for slot_id in range(1, 5):
-            widgets = self.printer_form_vars[slot_id]
-            printers.append(
-                PrinterConfig(
-                    slot_id=slot_id,
-                    enabled=bool(widgets["enabled"].get()),  # type: ignore[attr-defined]
-                    name=widgets["name"].get().strip() or DEFAULT_PRINTER_NAMES[slot_id],  # type: ignore[attr-defined]
-                    ip=widgets["ip"].get().strip(),  # type: ignore[attr-defined]
-                    serial=widgets["serial"].get().strip(),  # type: ignore[attr-defined]
-                    access_code=widgets["access_code"].get().strip(),  # type: ignore[attr-defined]
+    def _apply_config_to_cards(self) -> None:
+        for p_cfg in self._config.printers:
+            card = self._cards.get(p_cfg.slot_id)
+            if card is not None:
+                card.apply_snapshot(
+                    SlotSnapshot(
+                        slot_id=p_cfg.slot_id,
+                        enabled=p_cfg.enabled,
+                        configured=p_cfg.has_credentials(),
+                        name=p_cfg.name,
+                        ip=p_cfg.ip,
+                    )
                 )
-            )
 
-        try:
-            sync_sec = int(self.sync_interval_entry.get().strip() or 8)
-        except ValueError:
-            sync_sec = 8
-        try:
-            grace_sec = int(self.offline_grace_entry.get().strip() or 30)
-        except ValueError:
-            grace_sec = 30
-
-        new_cfg = AppConfig(
-            supabase_url=self.supabase_url_entry.get().strip(),
-            supabase_service_key=self.service_key_entry.get().strip(),
-            sync_interval_seconds=sync_sec,
-            offline_grace_seconds=grace_sec,
-            map_failed_to_maintenance=bool(self.var_failed_maint.get()),
-            map_offline_to_maintenance=bool(self.var_offline_maint.get()),
-            start_minimized=bool(self.var_start_min.get()),
-            start_on_windows_boot=bool(self.var_win_boot.get()),
-            printers=printers,
-        ).normalize()
-
-        saved_path = save_config(new_cfg)
-        self.config_data = new_cfg
-        self.manager.update_config(new_cfg)
-        self._render_initial_slots()
-
-        ok_boot, msg_boot = set_windows_startup(new_cfg.start_on_windows_boot)
-        self.save_status_lbl.configure(
-            text=f"บันทึกการตั้งค่าเรียบร้อยแล้ว: {saved_path}",
-            text_color="#047857",
-        )
-        self._append_log(f"บันทึกการตั้งค่าเรียบร้อย ({msg_boot if ok_boot else saved_path})")
-
-    def _render_initial_slots(self) -> None:
-        for p_cfg in self.config_data.printers:
-            snap = SlotSnapshot(
-                slot_id=p_cfg.slot_id,
-                enabled=p_cfg.enabled,
-                configured=p_cfg.has_credentials(),
-                name=p_cfg.name,
-                ip=p_cfg.ip,
-                connection_label="หยุดติดตามสถานะ" if p_cfg.enabled else "ปิดใช้งาน",
-                telemetry=PrinterTelemetry(slot_id=p_cfg.slot_id, gcode_state="IDLE"),
-            )
-            self.printer_cards[p_cfg.slot_id].apply_snapshot(
-                snap,
-                map_failed_to_maintenance=self.config_data.map_failed_to_maintenance,
-                map_offline_to_maintenance=self.config_data.map_offline_to_maintenance,
-            )
-
-    def _run_supabase_test(self) -> None:
-        self.test_conn_btn.configure(state="disabled", text="กำลังทดสอบ...")
-        url = self.supabase_url_entry.get().strip() or self.config_data.supabase_url
-        key = self.service_key_entry.get().strip() or self.config_data.supabase_service_key
-
-        def _worker() -> None:
-            client = self.manager.sync_client
-            client.configure(url, key)
-            ok, msg, _rows = client.test_connection()
-            self.after(0, lambda: self._finish_supabase_test(ok, msg))
-
-        threading.Thread(target=_worker, daemon=True).start()
-
-    def _finish_supabase_test(self, ok: bool, msg: str) -> None:
-        self.test_conn_btn.configure(state="normal", text="ทดสอบ Supabase")
-        self.summary_title.configure(
-            text=msg,
-            text_color="#047857" if ok else ACCENT_ROSE,
-        )
-        self._append_log(msg)
-
-    def toggle_sync(self) -> None:
-        if self.manager.is_running:
-            self.manager.stop()
+    def _toggle_monitoring(self) -> None:
+        if self._manager.is_running:
+            self._manager.stop()
         else:
-            self.manager.start()
+            self._manager.start()
 
-    def show_window(self) -> None:
-        self.deiconify()
-        self.lift()
-        self.focus_force()
-
-    def _handle_close_to_tray(self) -> None:
-        if self._exiting:
-            return
-        if not self.tray.is_active:
-            self.iconify()
-            return
-        self.withdraw()
-        if not self._tray_notified:
-            self._tray_notified = True
-            self.tray.notify(
-                "Votech 3D Monitor",
-                "โปรแกรมยังคงทำงานเบื้องหลังอยู่ในถาดระบบ คลิกขวาที่ไอคอนเพื่อปิดถาวร",
-            )
-
-    def quit_app(self) -> None:
-        self._exiting = True
-        try:
-            self.manager.shutdown()
-        finally:
-            self.tray.stop()
-            self.destroy()
-
-    def _append_log(self, line: str) -> None:
-        self.log_box.configure(state="normal")
-        self.log_box.insert(tk.END, line + "\n")
-        self.log_box.see(tk.END)
-        self.log_box.configure(state="disabled")
+    def _toggle_log_panel(self) -> None:
+        visible = not self._log_panel.isVisible()
+        self._log_panel.setVisible(visible)
+        self._log_toggle_btn.setText("ซ่อนบันทึกการทำงาน" if visible else "แสดงบันทึกการทำงาน")
 
     def _clear_logs(self) -> None:
-        self.log_box.configure(state="normal")
-        self.log_box.delete("1.0", tk.END)
-        self.log_box.configure(state="disabled")
+        self._log_viewer.clear()
 
-    def _poll_events(self) -> None:
-        if self._exiting:
+    def _open_settings(self) -> None:
+        dialog = SettingsDialog(self._config, self)
+        if dialog.exec() != SettingsDialog.DialogCode.Accepted:
+            return
+        new_cfg = dialog.get_config()
+        if new_cfg is None:
             return
 
-        processed = 0
-        while processed < 40:
-            try:
-                ev = self.manager.events.get_nowait()
-            except Exception:
-                break
-            processed += 1
+        startup_changed = new_cfg.start_on_windows_boot != self._config.start_on_windows_boot
+        self._config = new_cfg
+        save_config(self._config)
+        self._refresh_supabase_badge()
+        self._apply_config_to_cards()
+        self._manager.update_config(self._config)
 
-            if ev.kind == "snapshot" and ev.snapshot is not None and ev.slot_id in self.printer_cards:
-                self.printer_cards[ev.slot_id].apply_snapshot(
-                    ev.snapshot,
-                    map_failed_to_maintenance=self.config_data.map_failed_to_maintenance,
-                    map_offline_to_maintenance=self.config_data.map_offline_to_maintenance,
-                )
-            elif ev.kind == "log" and ev.message:
-                self._append_log(ev.message)
-            elif ev.kind == "running":
-                running = bool(ev.running)
-                if running:
-                    self.toggle_btn.configure(
-                        text="หยุดซิงก์สถานะ",
-                        fg_color=ACCENT_ROSE,
-                        hover_color=ACCENT_ROSE_HOVER,
-                    )
-                    enabled_count = sum(1 for p in self.config_data.printers if p.enabled)
-                    self.summary_title.configure(
-                        text=f"สถานะระบบซิงก์: กำลังเชื่อมต่อและติดตาม {enabled_count}/4 เครื่อง",
-                        text_color=ACCENT_BLUE,
-                    )
-                else:
-                    self.toggle_btn.configure(
-                        text="เริ่มซิงก์สถานะ",
-                        fg_color=ACCENT_BLUE,
-                        hover_color=ACCENT_BLUE_HOVER,
-                    )
-                    self.summary_title.configure(
-                        text="สถานะระบบซิงก์: หยุดการทำงานชั่วคราว",
-                        text_color=TEXT_PRIMARY,
-                    )
+        stamp = datetime.now().strftime("%H:%M:%S")
+        self._on_log(f"[{stamp}] บันทึกการตั้งค่าระบบเรียบร้อยแล้ว")
 
-        self.after(200, self._poll_events)
+        if startup_changed:
+            _ok, msg = set_windows_startup(self._config.start_on_windows_boot)
+            self._on_log(f"[{stamp}] {msg}")
+
+    def _on_snapshot(self, snapshot: SlotSnapshot) -> None:
+        card = self._cards.get(snapshot.slot_id)
+        if card is not None:
+            card.apply_snapshot(snapshot)
+
+        if snapshot.enabled and snapshot.telemetry.connected:
+            self._online_slots.add(snapshot.slot_id)
+        else:
+            self._online_slots.discard(snapshot.slot_id)
+
+        self._online_count_lbl.setText(f"เชื่อมต่อแล้ว {len(self._online_slots)} / 4 เครื่อง")
+
+        if snapshot.last_sync_at:
+            self._last_sync_time = snapshot.last_sync_at
+            self._sync_status_lbl.setText(f"อัปเดตล่าสุด: {self._last_sync_time}")
+            self._supabase_badge.set_visual(STATUS_VISUALS["available"], "เชื่อมต่อ Supabase แล้ว")
+        elif snapshot.last_sync_error:
+            self._supabase_badge.set_visual(STATUS_VISUALS["failed"], "ส่งข้อมูล Supabase ไม่สำเร็จ")
+
+    def _on_log(self, message: str) -> None:
+        self._log_viewer.appendPlainText(message)
+
+    def _on_running_changed(self, running: bool) -> None:
+        if running:
+            self._toggle_btn.setText("หยุดการเชื่อมต่อ")
+            self._toggle_btn.setObjectName("DangerButton")
+        else:
+            self._toggle_btn.setText("เริ่มการเชื่อมต่อ")
+            self._toggle_btn.setObjectName("PrimaryButton")
+            self._online_slots.clear()
+            self._online_count_lbl.setText("เชื่อมต่อแล้ว 0 / 4 เครื่อง")
+
+        self._toggle_btn.style().unpolish(self._toggle_btn)
+        self._toggle_btn.style().polish(self._toggle_btn)
+        self._tray.set_running(running)
+
+    def _restore_from_tray(self) -> None:
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def _quit_application(self) -> None:
+        self._force_quit = True
+        self._manager.shutdown()
+        self._tray.hide()
+        app = QApplication.instance()
+        if app is not None:
+            app.quit()
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        if not self._force_quit and self._tray.is_active:
+            event.ignore()
+            self.hide()
+            self._tray.notify_minimized()
+            return
+        self._manager.shutdown()
+        self._tray.hide()
+        event.accept()
 
 
-def main() -> None:
-    if sys.platform == "win32":
-        try:
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Votech3D.PrinterMonitor.App")
-        except Exception:
-            pass
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Votech 3D — Bambu Printer Monitor")
+    parser.add_argument("--minimized", action="store_true", help="Start minimized to system tray")
+    args = parser.parse_args(argv)
 
-    parser = argparse.ArgumentParser(description="Votech 3D Bambu Lab LAN Printer Monitor")
-    parser.add_argument("--minimized", action="store_true", help="เริ่มโปรแกรมแบบพับลงถาดระบบทันที")
-    args = parser.parse_args()
+    QApplication.setHighDpiScaleFactorRoundingPolicy(
+        Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
+    )
+    app = QApplication(sys.argv)
+    app.setApplicationName("Votech 3D — Bambu Printer Monitor")
+    app.setQuitOnLastWindowClosed(False)
+    app.setStyleSheet(APP_QSS)
 
-    app = VotechMonitorApp(start_minimized=args.minimized)
-    app.mainloop()
+    window = MainWindow(start_minimized=args.minimized)
+    if not (args.minimized or window._config.start_minimized):
+        window.show()
+
+    return app.exec()
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

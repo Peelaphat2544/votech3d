@@ -68,9 +68,30 @@ export interface AcademicTerm {
   created_at: string;
 }
 
-export interface Printer {
-  id: 1 | 2 | 3 | 4;
+export interface BookingProject {
+  id: string;
   name: string;
+  advisor_email: string | null;
+  advisor_name: string | null;
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface PrinterConnectionInfo {
+  lan_ip?: string;
+  camera_url?: string;
+  serial_masked?: string;
+}
+
+export interface Printer {
+  id: number;
+  name: string;
+  display_name?: string | null;
+  order_index?: number;
+  model?: string | null;
+  connection_info?: PrinterConnectionInfo | null;
+  enabled?: boolean;
+  created_at?: string;
   tier_label: string;
   min_minutes: number;
   max_minutes: number | null;
@@ -92,6 +113,8 @@ export interface Booking {
   student_name: string;
   student_class: string;
   project_title: string;
+  project_id: string | null;
+  project_name: string | null;
   term_id: string | null;
   requested_date: string | null;
   requested_start_time: string | null;
@@ -116,7 +139,7 @@ export interface Booking {
   estimated_pickup_date: string | null;
   estimate_sent_at: string | null;
   hidden_by_student: boolean;
-  printer_id: 1 | 2 | 3 | 4 | null;
+  printer_id: number | null;
   start_time: string | null;
   end_time: string | null;
   buffer_minutes: number | null;
@@ -142,7 +165,8 @@ export interface PublicQueueItem {
   student_name: string;
   student_class: string;
   project_title: string;
-  printer_id: 1 | 2 | 3 | 4 | null;
+  project_name: string | null;
+  printer_id: number | null;
   start_time: string | null;
   end_time: string | null;
   estimated_minutes: number | null;
@@ -160,6 +184,8 @@ export interface UsageLog {
   student_name: string;
   classroom: string;
   project_title: string;
+  project_id: string | null;
+  project_name: string | null;
   booking_mode: 'ทราบเวลาพิมพ์' | 'ประเมินเวลาพิมพ์';
   print_mode: PrintMode;
   filament_type: string | null;

@@ -5,6 +5,7 @@ import { CheckCircleIcon, CopyIcon, MailCheckIcon, TicketCodeIcon } from '../ico
 export interface BookingConfirmationData {
   pickupCode: string;
   projectTitle: string;
+  projectName?: string | null;
   studentClass: string;
   studentEmail: string;
   option: 'A' | 'B';
@@ -69,14 +70,18 @@ export function BookingConfirmationModal({
             {data.option === 'A' ? 'ทราบเวลาพิมพ์' : 'ประเมินเวลาพิมพ์'} •{' '}
             {data.option === 'B' && data.printMode === 'teacher' ? 'ให้ครูพิมพ์ให้' : 'มาพิมพ์ด้วยตนเอง'}
           </p>
-          {(data.assignedTeacherName || data.filamentType || data.fileCount) && (
+          {(data.projectName || data.assignedTeacherName || data.filamentType || data.fileCount) && (
             <p className="mt-1.5 text-[11px] font-medium text-slate-500">
-              {data.assignedTeacherName ? `ผู้รับผิดชอบ: ${data.assignedTeacherName}` : ''}
-              {data.assignedTeacherName && data.filamentType ? ' • ' : ''}
-              {data.filamentType
-                ? `เส้นพลาสติก: ${data.filamentType}${data.filamentColor ? ` สี${data.filamentColor}` : ''}`
-                : ''}
-              {data.fileCount ? ` • แนบแล้ว ${data.fileCount} ไฟล์` : ''}
+              {[
+                data.projectName ? `โครงการ/รายวิชา: ${data.projectName}` : '',
+                data.assignedTeacherName ? `ผู้รับผิดชอบ: ${data.assignedTeacherName}` : '',
+                data.filamentType
+                  ? `เส้นพลาสติก: ${data.filamentType}${data.filamentColor ? ` สี${data.filamentColor}` : ''}`
+                  : '',
+                data.fileCount ? `แนบแล้ว ${data.fileCount} ไฟล์` : '',
+              ]
+                .filter(Boolean)
+                .join(' • ')}
             </p>
           )}
         </div>

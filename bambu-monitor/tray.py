@@ -1,15 +1,14 @@
-"""Windows system tray integration with official Votech 3D icon & startup Registry helper."""
+"""Native Qt 6 system tray integration with official Votech 3D icon & Windows startup helper."""
 
 from __future__ import annotations
 
-import os
 import sys
-import threading
 from pathlib import Path
 from typing import Callable
 
-from PIL import Image, ImageDraw
-import pystray
+from PySide6.QtCore import QObject, QPoint, Qt
+from PySide6.QtGui import QAction, QColor, QIcon, QPainter, QPen, QPixmap, QPolygon
+from PySide6.QtWidgets import QMenu, QSystemTrayIcon
 
 from _paths import resource_path
 
@@ -18,25 +17,38 @@ STARTUP_REG_VALUE = "Votech3DMonitor"
 STARTUP_REG_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
 
 
-def _load_tray_image() -> Image.Image:
-    candidates = [
-        resource_path("assets/votech3d-icon.png"),
-        resource_path("assets/votech3d.ico"),
-    ]
-    for path in candidates:
+def load_app_icon() -> QIcon:
+    """Loads the Votech 3D icon from assets, falling back to a crisp programmatic icon."""
+    for rel in ("assets/votech3d.ico", "assets/votech3d-icon.png"):
+        path = resource_path(rel)
         if path.exists():
-            try:
-                with Image.open(path) as img:
-                    return img.convert("RGBA").resize((64, 64), Image.Resampling.LANCZOS)
-            except OSError:
-                continue
+            icon = QIcon(str(path))
+            if not icon.isNull():
+                return icon
 
-    # Fallback programmatic Votech 3D blue badge if assets have not been generated yet
-    fallback = Image.new("RGBA", (64, 64), (255, 255, 255, 0))
-    draw = ImageDraw.Draw(fallback)
-    draw.rounded_rectangle([(4, 4), (60, 60)], radius=16, fill=(239, 246, 255, 255), outline=(37, 99, 235, 255), width=3)
-    draw.polygon([(14, 18), (32, 46), (50, 18), (41, 18), (32, 34), (23, 18)], fill=(37, 99, 235, 255))
-    return fallback
+    pixmap = QPixmap(64, 64)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    painter.setBrush(QColor("#EFF6FF"))
+    painter.setPen(QPen(QColor("#1D4ED8"), 3))
+    painter.drawRoundedRect(4, 4, 56, 56, 14, 14)
+
+    painter.setBrush(QColor("#1D4ED8"))
+    painter.setPen(Qt.PenStyle.NoPen)
+    v_poly = QPolygon(
+        [
+            QPoint(15, 18),
+            QPoint(32, 47),
+            QPoint(49, 18),
+            QPoint(41, 18),
+            QPoint(32, 35),
+            QPoint(23, 18),
+        ]
+    )
+    painter.drawPolygon(v_poly)
+    painter.end()
+    return QIcon(pixmap)
 
 
 def set_windows_startup(enabled: bool) -> tuple[bool, str]:
@@ -47,7 +59,7 @@ def set_windows_startup(enabled: bool) -> tuple[bool, str]:
     try:
         import winreg
     except ImportError:
-        return False, "ไม่พบโมดูล winreg สำหรับตั้งค่า Windows Startup"
+        return False, "ไม่พบโมดูล winreg สำหรับตั้งค่าการเปิดอัตโนมัติ"
 
     try:
         key = winreg.OpenKey(
@@ -57,7 +69,7 @@ def set_windows_startup(enabled: bool) -> tuple[bool, str]:
             winreg.KEY_SET_VALUE | winreg.KEY_QUERY_VALUE,
         )
     except OSError as err:
-        return False, f"ไม่สามารถเปิดการตั้งค่า Windows Startup ได้: {err}"
+        return False, f"ไม่สามารถเปิดการตั้งค่าการเปิดอัตโนมัติได้: {err}"
 
     try:
         if enabled:
@@ -78,90 +90,79 @@ def set_windows_startup(enabled: bool) -> tuple[bool, str]:
                 pass
             return True, "ปิดการเริ่มโปรแกรมอัตโนมัติเมื่อเปิดเครื่องแล้ว"
     except OSError as err:
-        return False, f"ไม่สามารถแก้ไข Windows Startup ได้: {err}"
+        return False, f"ไม่สามารถแก้ไขการเปิดอัตโนมัติได้: {err}"
     finally:
         winreg.CloseKey(key)
 
 
-class SystemTrayController:
-    """Manages a non-blocking pystray icon in the Windows notification area."""
+class QtSystemTray(QObject):
+    """Native PySide6 QSystemTrayIcon controller with formal Thai context menu."""
 
     def __init__(
         self,
+        parent: QObject,
         *,
+        icon: QIcon,
         on_show: Callable[[], None],
         on_toggle_sync: Callable[[], None],
         on_quit: Callable[[], None],
-        is_syncing: Callable[[], bool],
     ) -> None:
+        super().__init__(parent)
         self._on_show = on_show
         self._on_toggle_sync = on_toggle_sync
         self._on_quit = on_quit
-        self._is_syncing = is_syncing
-        self._icon: pystray.Icon | None = None
-        self._thread: threading.Thread | None = None
-        self._active = False
+        self._tray: QSystemTrayIcon | None = None
+        self._toggle_action: QAction | None = None
+        self._notified_once = False
+
+        if not QSystemTrayIcon.isSystemTrayAvailable():
+            return
+
+        tray = QSystemTrayIcon(icon, self)
+        tray.setToolTip("Votech 3D — Bambu Printer Monitor")
+
+        menu = QMenu()
+        show_action = menu.addAction("แสดงหน้าต่างโปรแกรม")
+        show_action.triggered.connect(self._on_show)
+
+        self._toggle_action = menu.addAction("เริ่มการเชื่อมต่อ")
+        self._toggle_action.triggered.connect(self._on_toggle_sync)
+
+        menu.addSeparator()
+
+        quit_action = menu.addAction("ออกจากโปรแกรม")
+        quit_action.triggered.connect(self._on_quit)
+
+        tray.setContextMenu(menu)
+        tray.activated.connect(self._handle_activated)
+        tray.show()
+        self._tray = tray
 
     @property
     def is_active(self) -> bool:
-        return self._active
+        return self._tray is not None and self._tray.isVisible()
 
-    def _run_safe(self) -> None:
-        if self._icon is None:
-            return
-        self._active = True
-        try:
-            self._icon.run()
-        except Exception:
-            self._active = False
-            self._icon = None
+    def _handle_activated(self, reason: QSystemTrayIcon.ActivationReason) -> None:
+        if reason in (
+            QSystemTrayIcon.ActivationReason.DoubleClick,
+            QSystemTrayIcon.ActivationReason.Trigger,
+        ):
+            self._on_show()
 
-    def start(self) -> None:
-        if self._icon is not None:
-            return
+    def set_running(self, running: bool) -> None:
+        if self._toggle_action is not None:
+            self._toggle_action.setText("หยุดการเชื่อมต่อ" if running else "เริ่มการเชื่อมต่อ")
 
-        image = _load_tray_image()
-        menu = pystray.Menu(
-            pystray.MenuItem(
-                "เปิดหน้าต่าง Votech 3D Monitor",
-                lambda _icon, _item: self._on_show(),
-                default=True,
-            ),
-            pystray.MenuItem(
-                lambda _item: "หยุดซิงก์เครื่องพิมพ์" if self._is_syncing() else "เริ่มซิงก์เครื่องพิมพ์",
-                lambda _icon, _item: self._on_toggle_sync(),
-            ),
-            pystray.Menu.SEPARATOR,
-            pystray.MenuItem(
-                "ออกจากโปรแกรม",
-                lambda _icon, _item: self._on_quit(),
-            ),
-        )
-        self._icon = pystray.Icon(
-            name="Votech3DMonitor",
-            icon=image,
-            title="Votech 3D Monitor",
-            menu=menu,
-        )
-        self._thread = threading.Thread(
-            target=self._run_safe,
-            name="Votech3DTrayThread",
-            daemon=True,
-        )
-        self._thread.start()
+    def notify_minimized(self) -> None:
+        if self._tray is not None and not self._notified_once:
+            self._notified_once = True
+            self._tray.showMessage(
+                "Votech 3D — Bambu Printer Monitor",
+                "โปรแกรมยังคงทำงานอยู่ในถาดระบบด้านล่าง",
+                QSystemTrayIcon.MessageIcon.Information,
+                3000,
+            )
 
-    def stop(self) -> None:
-        self._active = False
-        if self._icon is not None:
-            try:
-                self._icon.stop()
-            except Exception:
-                pass
-            self._icon = None
-
-    def notify(self, title: str, message: str) -> None:
-        if self._icon is not None:
-            try:
-                self._icon.notify(message, title)
-            except Exception:
-                pass
+    def hide(self) -> None:
+        if self._tray is not None:
+            self._tray.hide()

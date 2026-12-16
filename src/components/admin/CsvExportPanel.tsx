@@ -11,6 +11,7 @@ import {
   type AcademicTerm,
   type Booking,
   type CsvFilterOptions,
+  type Printer,
   type UsageLog,
 } from '../../types/database';
 import { CsvExportIcon, DownloadIcon } from '../icons/SvgIcons';
@@ -19,9 +20,10 @@ interface CsvExportPanelProps {
   bookings: Booking[];
   usageLogs: UsageLog[];
   terms: AcademicTerm[];
+  printers: Printer[];
 }
 
-export function CsvExportPanel({ bookings, usageLogs, terms }: CsvExportPanelProps) {
+export function CsvExportPanel({ bookings, usageLogs, terms, printers }: CsvExportPanelProps) {
   const [source, setSource] = useState<'usage_logs' | 'bookings'>('usage_logs');
   const [filters, setFilters] = useState<CsvFilterOptions>({});
 
@@ -126,10 +128,11 @@ export function CsvExportPanel({ bookings, usageLogs, terms }: CsvExportPanelPro
           className="lab-input px-3 py-2 text-sm sm:text-xs"
         >
           <option value="">ทุกเครื่องพิมพ์</option>
-          <option value="1">เครื่องที่ 1</option>
-          <option value="2">เครื่องที่ 2</option>
-          <option value="3">เครื่องที่ 3</option>
-          <option value="4">เครื่องที่ 4</option>
+          {printers.map((p) => (
+            <option key={p.id} value={String(p.id)}>
+              {p.name}
+            </option>
+          ))}
         </select>
 
         <select

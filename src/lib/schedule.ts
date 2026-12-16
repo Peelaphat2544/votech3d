@@ -1,4 +1,4 @@
-import type { AcademicTerm } from '../types/database';
+import type { AcademicTerm, Printer } from '../types/database';
 
 const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const LOCAL_DATETIME_NO_SEC_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/;
@@ -324,7 +324,23 @@ export function isWithinActiveTerm(term: AcademicTerm | null, now = new Date()):
   return today >= term.start_date && today <= term.end_date;
 }
 
-export function suggestPrinterId(estimatedMinutes: number): 1 | 2 | 3 | 4 {
+export function suggestPrinterId(estimatedMinutes: number, printers?: Printer[]): number {
+  if (printers && printers.length > 0) {
+    const active = printers.filter((p) => p.status !== 'maintenance');
+    const pool = active.length > 0 ? active : printers;
+    const tierMatch = pool.find(
+      (p) =>
+        estimatedMinutes >= p.min_minutes &&
+        (p.max_minutes === null || estimatedMinutes <= p.max_minutes)
+    );
+    if (tierMatch) return tierMatch.id;
+
+    const availableMatch = pool.find((p) => p.status === 'available');
+    if (availableMatch) return availableMatch.id;
+
+    return pool[0].id;
+  }
+
   if (estimatedMinutes <= 120) return 1;
   if (estimatedMinutes <= 300) return 3;
   return 4;

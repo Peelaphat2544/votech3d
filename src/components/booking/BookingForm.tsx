@@ -39,6 +39,7 @@ import {
   FILAMENT_TYPE_OPTIONS,
   type AcademicTerm,
   type BookingOption,
+  type BookingProject,
   type DriveFileItem,
   type PrintMode,
   type TeacherOption,
@@ -139,6 +140,9 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
 
   const [teachers, setTeachers] = useState<TeacherOption[]>([]);
   const [loadingTeachers, setLoadingTeachers] = useState(true);
+  const [projects, setProjects] = useState<BookingProject[]>([]);
+  const [loadingProjects, setLoadingProjects] = useState(true);
+  const [selectedProjectId, setSelectedProjectId] = useState(initialDraft?.projectId ?? '');
   const [assignedTeacherEmail, setAssignedTeacherEmail] = useState(
     initialDraft?.assignedTeacherEmail ?? ''
   );
@@ -147,13 +151,22 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
 
   useEffect(() => {
     let active = true;
-    async function loadTeachers() {
+    async function loadReferenceData() {
       setLoadingTeachers(true);
-      const { data, error: rpcError } = await supabase.rpc('list_responsible_teachers');
+      setLoadingProjects(true);
+      const [{ data: teacherData, error: rpcError }, { data: projectData, error: projError }] =
+        await Promise.all([
+          supabase.rpc('list_responsible_teachers'),
+          supabase
+            .from('booking_projects')
+            .select('*')
+            .eq('is_active', true)
+            .order('created_at', { ascending: true }),
+        ]);
       if (!active) return;
 
-      if (!rpcError && Array.isArray(data)) {
-        const list = (data as TeacherOption[]).filter((t) => Boolean(t.email));
+      if (!rpcError && Array.isArray(teacherData)) {
+        const list = (teacherData as TeacherOption[]).filter((t) => Boolean(t.email));
         setTeachers(list);
         setAssignedTeacherEmail((prev) => {
           if (prev && list.some((t) => t.email.toLowerCase() === prev.toLowerCase())) {
@@ -162,14 +175,37 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
           return '';
         });
       }
+      if (!projError && Array.isArray(projectData)) {
+        const projList = projectData as BookingProject[];
+        setProjects(projList);
+        setSelectedProjectId((prev) =>
+          prev && projList.some((p) => p.id === prev) ? prev : ''
+        );
+      }
       setLoadingTeachers(false);
+      setLoadingProjects(false);
     }
 
-    void loadTeachers();
+    void loadReferenceData();
     return () => {
       active = false;
     };
   }, []);
+
+  function handleProjectChange(nextProjectId: string) {
+    setSelectedProjectId(nextProjectId);
+    if (!nextProjectId) return;
+    const matchedProject = projects.find((p) => p.id === nextProjectId);
+    const advisorEmail = matchedProject?.advisor_email?.trim().toLowerCase();
+    if (!advisorEmail) return;
+
+    const matchedTeacher = teachers.find(
+      (t) => t.email.trim().toLowerCase() === advisorEmail
+    );
+    if (matchedTeacher) {
+      setAssignedTeacherEmail(matchedTeacher.email);
+    }
+  }
 
   const parsedEstimatedMinutes = (() => {
     const v = Number(estimatedMinutes);
@@ -206,6 +242,7 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
       requestedStartTime,
       requestedEndTime: computedEndTime || undefined,
       estimatedMinutes,
+      projectId: selectedProjectId || undefined,
       assignedTeacherEmail: assignedTeacherEmail || undefined,
       filamentType: filamentType || undefined,
       filamentColor: filamentColor || undefined,
@@ -221,6 +258,7 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
     requestedStartTime,
     computedEndTime,
     estimatedMinutes,
+    selectedProjectId,
     assignedTeacherEmail,
     filamentType,
     filamentColor,
@@ -410,13 +448,15 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
       return;
     }
 
-    const selectedTeacher = teachers.find(
-      (t) => t.email.toLowerCase() === assignedTeacherEmail.trim().toLowerCase()
-    );
-    if (!selectedTeacher) {
-      setError('กรุณาเลือกครูผู้รับผิดชอบ');
-      return;
-    }
+    const selectedTeacher = assignedTeacherEmail.trim()
+      ? teachers.find(
+          (t) => t.email.toLowerCase() === assignedTeacherEmail.trim().toLowerCase()
+        ) ?? null
+      : null;
+
+    const selectedProject = selectedProjectId
+      ? projects.find((p) => p.id === selectedProjectId) ?? null
+      : null;
 
     if (!filamentType) {
       setError('กรุณาเลือกชนิดเส้นพลาสติก');
@@ -610,7 +650,9 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
       startAsymptoticProgress(95, PROGRESS_TEXT.SAVE, 0.24, 200);
 
       const effectivePrintMode: PrintMode = option === 'A' ? 'self' : printMode;
-      const teacherDisplayName = selectedTeacher.full_name?.trim() || selectedTeacher.email;
+      const teacherDisplayName = selectedTeacher
+        ? selectedTeacher.full_name?.trim() || selectedTeacher.email
+        : null;
 
       const { data: inserted, error: insertError } = await supabase
         .from('bookings')
@@ -621,6 +663,8 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
           student_name: studentName.trim(),
           student_class: studentClass.trim(),
           project_title: projectTitle.trim(),
+          project_id: selectedProject?.id ?? null,
+          project_name: selectedProject?.name ?? null,
           term_id: activeTerm?.id ?? null,
           requested_date: requestedDate,
           requested_start_time: needsStartTime ? requestedStartTime : null,
@@ -628,7 +672,7 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
           option,
           print_mode: effectivePrintMode,
           estimated_minutes: parsedMinutes,
-          assigned_teacher_email: selectedTeacher.email,
+          assigned_teacher_email: selectedTeacher?.email ?? null,
           assigned_teacher_name: teacherDisplayName,
           filament_type: filamentType,
           filament_color: filamentColor.trim() || null,
@@ -642,7 +686,7 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
           drive_files: uploadedDriveFiles,
         })
         .select(
-          'id, pickup_code, student_email, student_class, project_title, option, print_mode, assigned_teacher_name, filament_type, filament_color'
+          'id, pickup_code, student_email, student_class, project_title, project_name, option, print_mode, assigned_teacher_name, filament_type, filament_color'
         )
         .single();
 
@@ -668,6 +712,7 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
       setConfirmation({
         pickupCode: inserted.pickup_code ?? '',
         projectTitle: inserted.project_title,
+        projectName: inserted.project_name ?? selectedProject?.name ?? null,
         studentClass: inserted.student_class,
         studentEmail: inserted.student_email,
         option: inserted.option as BookingOption,
@@ -682,6 +727,7 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
       // Reset inputs & clear draft for optional next booking
       clearBookingDraft();
       setProjectTitle('');
+      setSelectedProjectId('');
       setEstimatedMinutes('');
       setNotes('');
       setModelFiles([]);
@@ -893,7 +939,7 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
         )}
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <div>
+          <div className="sm:col-span-2">
             <label className="mb-1.5 block text-xs font-semibold text-slate-700">ชื่อชิ้นงาน *</label>
             <input
               type="text"
@@ -907,17 +953,41 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
 
           <div>
             <label className="mb-1.5 block text-xs font-semibold text-slate-700">
-              ครูผู้รับผิดชอบ *
+              โครงการหรือรายวิชา
             </label>
             <select
-              required
+              disabled={submitting || loadingProjects}
+              value={selectedProjectId}
+              onChange={(e) => handleProjectChange(e.target.value)}
+              className="lab-input px-3.5 py-2.5 text-base sm:text-sm"
+            >
+              <option value="">
+                {loadingProjects ? 'กำลังโหลดรายการ...' : 'งานทั่วไป / ไม่ระบุโครงการ'}
+              </option>
+              {projects.map((proj) => (
+                <option key={proj.id} value={proj.id}>
+                  {proj.name}
+                  {proj.advisor_name ? ` • ${proj.advisor_name}` : ''}
+                </option>
+              ))}
+            </select>
+            <p className="mt-1.5 text-[11px] text-slate-500">
+              เลือกโครงการหรือรายวิชาที่เกี่ยวข้อง ระบบจะเลือกครูที่ปรึกษาให้อัตโนมัติหากมีการกำหนดไว้
+            </p>
+          </div>
+
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+              ครูผู้รับผิดชอบ
+            </label>
+            <select
               disabled={submitting || loadingTeachers}
               value={assignedTeacherEmail}
               onChange={(e) => setAssignedTeacherEmail(e.target.value)}
               className="lab-input px-3.5 py-2.5 text-base sm:text-sm"
             >
               <option value="">
-                {loadingTeachers ? 'กำลังโหลดรายชื่อครู...' : 'เลือกครูผู้รับผิดชอบ'}
+                {loadingTeachers ? 'กำลังโหลดรายชื่อครู...' : 'ไม่ระบุผู้ดูแล'}
               </option>
               {teachers.map((teacher) => (
                 <option key={teacher.email} value={teacher.email}>
@@ -926,7 +996,7 @@ export function BookingForm({ activeTerm }: BookingFormProps) {
               ))}
             </select>
             <p className="mt-1.5 text-[11px] text-slate-500">
-              ระบบจะส่งแจ้งเตือนไปยัง LINE OA และอีเมลของครูที่เลือกโดยตรง
+              ไม่จำเป็นต้องระบุ หากเลือกครูผู้รับผิดชอบ ระบบจะส่งอีเมลแจ้งครูโดยตรงควบคู่กับ LINE OA
             </p>
           </div>
 

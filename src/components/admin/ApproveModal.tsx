@@ -21,7 +21,7 @@ interface ApproveModalProps {
   onClose: () => void;
   onConfirm: (payload: {
     estimated_minutes: number;
-    printer_id: 1 | 2 | 3 | 4;
+    printer_id: number;
     start_time: string;
     buffer_minutes: number;
   }) => Promise<void>;
@@ -32,7 +32,7 @@ const BUFFER_OPTIONS = [15, 20, 25, 30];
 export function ApproveModal({ booking, printers, onClose, onConfirm }: ApproveModalProps) {
   const defaultMins = booking.estimated_minutes ?? 60;
   const [minutes, setMinutes] = useState(String(defaultMins));
-  const [printerId, setPrinterId] = useState<1 | 2 | 3 | 4>(suggestPrinterId(defaultMins));
+  const [printerId, setPrinterId] = useState<number>(() => suggestPrinterId(defaultMins, printers));
   const [startLocal, setStartLocal] = useState(() => {
     if (booking.requested_date && !isWeekend(booking.requested_date)) {
       const startTime = formatTimeHHMM(booking.requested_start_time) || BOOKING_OPEN_TIME;
@@ -157,7 +157,7 @@ export function ApproveModal({ booking, printers, onClose, onConfirm }: ApproveM
               onChange={(e) => {
                 setMinutes(e.target.value);
                 const v = Number(e.target.value);
-                if (v > 0) setPrinterId(suggestPrinterId(v));
+                if (v > 0) setPrinterId(suggestPrinterId(v, printers));
               }}
               className="lab-input num-tabular px-3 py-2 text-base sm:text-sm"
             />
@@ -167,12 +167,12 @@ export function ApproveModal({ booking, printers, onClose, onConfirm }: ApproveM
             <label className="mb-1.5 block text-xs font-semibold text-slate-700">เครื่องพิมพ์ *</label>
             <select
               value={printerId}
-              onChange={(e) => setPrinterId(Number(e.target.value) as 1 | 2 | 3 | 4)}
+              onChange={(e) => setPrinterId(Number(e.target.value))}
               className="lab-input num-tabular px-3 py-2 text-base sm:text-sm"
             >
               {printers.map((p) => (
                 <option key={p.id} value={p.id}>
-                  เครื่องที่ {p.id} • {p.tier_label}
+                  {p.name} • {p.tier_label}
                 </option>
               ))}
             </select>

@@ -75,7 +75,7 @@ export function UsageGauges({ printers, queue }: UsageGaugesProps) {
         color="#2563EB"
         trackColor="#E2E8F0"
         label="กำลังใช้งาน"
-        valueText={`${busyPrinters}/${printers.length || 4}`}
+        valueText={`${busyPrinters}/${printers.length}`}
         stagger={5}
       />
       <DonutGauge

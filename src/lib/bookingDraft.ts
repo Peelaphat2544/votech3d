@@ -12,6 +12,7 @@ export interface BookingFormDraft {
   requestedStartTime?: string;
   requestedEndTime?: string;
   estimatedMinutes: string;
+  projectId?: string;
   assignedTeacherEmail?: string;
   filamentType?: string;
   filamentColor?: string;
@@ -75,6 +76,9 @@ export function loadBookingDraft(minDate?: string): Partial<BookingFormDraft> | 
     }
     if (typeof parsed.estimatedMinutes === 'string') {
       draft.estimatedMinutes = parsed.estimatedMinutes;
+    }
+    if (typeof parsed.projectId === 'string') {
+      draft.projectId = parsed.projectId;
     }
     if (typeof parsed.assignedTeacherEmail === 'string') {
       draft.assignedTeacherEmail = parsed.assignedTeacherEmail;

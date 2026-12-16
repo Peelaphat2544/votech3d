@@ -89,7 +89,7 @@ export function DashboardPage() {
           {queueView === 'calendar' ? (
             <BookingCalendar items={calendarItems} loading={queueLoading} showBookCta />
           ) : (
-            <ActiveQueueTable queue={visibleQueue} loading={queueLoading} />
+            <ActiveQueueTable queue={visibleQueue} printers={printers} loading={queueLoading} />
           )}
         </div>
       </section>

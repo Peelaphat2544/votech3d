@@ -1,4 +1,4 @@
-import type { PublicQueueItem } from '../../types/database';
+import type { Printer, PublicQueueItem } from '../../types/database';
 import {
   formatThaiDate,
   formatThaiDateTime,
@@ -37,6 +37,11 @@ function renderQueueBadges(item: PublicQueueItem, extraMargin = false) {
       >
         {item.print_mode === 'teacher' ? 'ให้ครูพิมพ์ให้' : 'มาพิมพ์ด้วยตนเอง'}
       </span>
+      {item.project_name && (
+        <span className="inline-block rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700">
+          {item.project_name}
+        </span>
+      )}
       {item.filament_type && (
         <span className="inline-block rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] font-semibold text-slate-600">
           {item.filament_type}
@@ -46,7 +51,16 @@ function renderQueueBadges(item: PublicQueueItem, extraMargin = false) {
   );
 }
 
-export function ActiveQueueTable({ queue, loading }: { queue: PublicQueueItem[]; loading: boolean }) {
+export function ActiveQueueTable({
+  queue,
+  printers = [],
+  loading,
+}: {
+  queue: PublicQueueItem[];
+  printers?: Printer[];
+  loading: boolean;
+}) {
+  const printerNameMap = new Map(printers.map((p) => [p.id, p.name]));
   const visibleQueue = queue.filter(
     (item) =>
       item.status !== 'rejected' ||
@@ -105,7 +119,7 @@ export function ActiveQueueTable({ queue, loading }: { queue: PublicQueueItem[];
                     </div>
                     <span className="num-tabular inline-flex items-center gap-1 rounded-lg border border-slate-200/80 bg-slate-50/90 px-2 py-0.5 font-medium text-slate-700">
                       <PrinterIcon className="h-3.5 w-3.5 text-blue-600" />
-                      {item.printer_id ? `เครื่องที่ ${item.printer_id}` : 'รอจัดสรร'}
+                      {item.printer_id ? (printerNameMap.get(item.printer_id) ?? `เครื่องที่ ${item.printer_id}`) : 'รอจัดสรร'}
                     </span>
                   </div>
 
@@ -166,7 +180,7 @@ export function ActiveQueueTable({ queue, loading }: { queue: PublicQueueItem[];
                         )}
                       </td>
                       <td className="num-tabular px-5 py-3.5 font-medium text-slate-700">
-                        {item.printer_id ? `เครื่องที่ ${item.printer_id}` : 'รอจัดสรร'}
+                        {item.printer_id ? (printerNameMap.get(item.printer_id) ?? `เครื่องที่ ${item.printer_id}`) : 'รอจัดสรร'}
                       </td>
                       <td className="num-tabular px-5 py-3.5 text-xs text-slate-600">
                         <span className="inline-flex items-center gap-1.5">

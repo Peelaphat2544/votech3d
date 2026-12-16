@@ -18,7 +18,7 @@ export interface CalendarBookingItem {
   project_title: string;
   student_name: string;
   student_class: string;
-  printer_id: 1 | 2 | 3 | 4 | null;
+  printer_id: number | null;
   status: BookingStatus;
   dateKey: string;
   startHHMM: string;

@@ -100,7 +100,7 @@ Deno.serve(async (req: Request) => {
   const { data: booking, error: fetchErr } = await supabase
     .from('bookings')
     .select(
-      'id, user_id, student_email, student_name, student_class, project_title, option, print_mode, requested_date, requested_start_time, requested_end_time, estimated_minutes, filament_type, filament_color, assigned_teacher_email, assigned_teacher_name, drive_files, drive_file_url, slicer_drive_url, pickup_code'
+      'id, user_id, student_email, student_name, student_class, project_title, project_name, option, print_mode, requested_date, requested_start_time, requested_end_time, estimated_minutes, filament_type, filament_color, assigned_teacher_email, assigned_teacher_name, drive_files, drive_file_url, slicer_drive_url, pickup_code'
     )
     .eq('id', bookingId)
     .maybeSingle();
@@ -134,7 +134,8 @@ Deno.serve(async (req: Request) => {
   const teacherDisplay =
     booking.assigned_teacher_name?.trim() ||
     booking.assigned_teacher_email?.trim() ||
-    'ไม่ได้ระบุ';
+    'ไม่ระบุ';
+  const projectDisplay = booking.project_name?.trim() || '';
   const filamentDisplay = booking.filament_type?.trim()
     ? booking.filament_color?.trim()
       ? `${booking.filament_type.trim()} • สี${booking.filament_color.trim()}`
@@ -154,6 +155,7 @@ Deno.serve(async (req: Request) => {
     '',
     'ระบบ Votech 3D ได้รับคำขอจองคิวพิมพ์ 3 มิติของท่านเรียบร้อยแล้ว',
     `ชื่อชิ้นงาน: ${booking.project_title}`,
+    ...(projectDisplay ? [`โครงการ/รายวิชา: ${projectDisplay}`] : []),
     `ชั้น / ห้อง: ${booking.student_class}`,
     `รูปแบบการจอง: ${optionLabel}`,
     `การดำเนินการพิมพ์: ${printModeLabel}`,
@@ -180,6 +182,11 @@ Deno.serve(async (req: Request) => {
         </div>
         <table style="width: 100%; font-size: 13px; color: #334155; border-collapse: collapse;">
           <tr><td style="padding: 5px 0; color: #64748b;">ชื่อชิ้นงาน</td><td style="padding: 5px 0; font-weight: 600;">${escapeHtml(booking.project_title)}</td></tr>
+          ${
+            projectDisplay
+              ? `<tr><td style="padding: 5px 0; color: #64748b;">โครงการ/รายวิชา</td><td style="padding: 5px 0; font-weight: 600;">${escapeHtml(projectDisplay)}</td></tr>`
+              : ''
+          }
           <tr><td style="padding: 5px 0; color: #64748b;">ชั้น / ห้อง</td><td style="padding: 5px 0; font-weight: 600;">${escapeHtml(booking.student_class)}</td></tr>
           <tr><td style="padding: 5px 0; color: #64748b;">รูปแบบการจอง</td><td style="padding: 5px 0; font-weight: 600;">${escapeHtml(optionLabel)}</td></tr>
           <tr><td style="padding: 5px 0; color: #64748b;">การดำเนินการพิมพ์</td><td style="padding: 5px 0; font-weight: 600;">${escapeHtml(printModeLabel)}</td></tr>
@@ -258,6 +265,7 @@ Deno.serve(async (req: Request) => {
         '',
         'มีคำขอจองคิวพิมพ์ 3 มิติใหม่ที่ระบุท่านเป็นผู้รับผิดชอบ',
         `ชิ้นงาน: ${booking.project_title}`,
+        ...(projectDisplay ? [`โครงการ/รายวิชา: ${projectDisplay}`] : []),
         `ผู้จอง: ${booking.student_name} • ${booking.student_class} (${booking.student_email})`,
         `รูปแบบ: ${optionLabel}${booking.estimated_minutes ? ` • ${booking.estimated_minutes} นาที` : ''}`,
         `การดำเนินการพิมพ์: ${printModeLabel}`,
@@ -282,6 +290,11 @@ Deno.serve(async (req: Request) => {
             <h2 style="margin: 0 0 14px; font-size: 19px; color: #0f172a;">คำขอจองคิวพิมพ์ 3 มิติใหม่</h2>
             <table style="width: 100%; font-size: 13px; color: #334155; border-collapse: collapse;">
               <tr><td style="padding: 5px 0; color: #64748b;">ชื่อชิ้นงาน</td><td style="padding: 5px 0; font-weight: 600;">${escapeHtml(booking.project_title)}</td></tr>
+              ${
+                projectDisplay
+                  ? `<tr><td style="padding: 5px 0; color: #64748b;">โครงการ/รายวิชา</td><td style="padding: 5px 0; font-weight: 600;">${escapeHtml(projectDisplay)}</td></tr>`
+                  : ''
+              }
               <tr><td style="padding: 5px 0; color: #64748b;">ผู้จอง</td><td style="padding: 5px 0; font-weight: 600;">${escapeHtml(booking.student_name)} • ${escapeHtml(booking.student_class)}</td></tr>
               <tr><td style="padding: 5px 0; color: #64748b;">อีเมลผู้จอง</td><td style="padding: 5px 0;">${escapeHtml(booking.student_email)}</td></tr>
               <tr><td style="padding: 5px 0; color: #64748b;">รูปแบบ</td><td style="padding: 5px 0; font-weight: 600;">${escapeHtml(optionLabel)}${booking.estimated_minutes ? ` • ${booking.estimated_minutes} นาที` : ''}</td></tr>

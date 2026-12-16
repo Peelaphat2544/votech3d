@@ -23,7 +23,7 @@ interface PendingQueuePanelProps {
     bookingId: string,
     payload: {
       estimated_minutes: number;
-      printer_id: 1 | 2 | 3 | 4;
+      printer_id: number;
       start_time: string;
       buffer_minutes: number;
     }
@@ -112,6 +112,11 @@ export function PendingQueuePanel({
                     <span className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-[11px] font-semibold text-slate-700">
                       {b.filament_type}
                       {b.filament_color ? ` สี${b.filament_color}` : ''}
+                    </span>
+                  )}
+                  {b.project_name && (
+                    <span className="rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-700">
+                      {b.project_name}
                     </span>
                   )}
                   <h3 className="text-base font-bold text-slate-900">{b.project_title}</h3>

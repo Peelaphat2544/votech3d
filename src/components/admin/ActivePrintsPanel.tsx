@@ -21,7 +21,7 @@ interface ActivePrintsPanelProps {
   bookings: Booking[];
   printers: Printer[];
   onComplete: (bookingId: string, pickupCode: string, forceOverride: boolean) => Promise<void>;
-  onUpdatePrinterStatus: (printerId: 1 | 2 | 3 | 4, status: PrinterStatus) => Promise<void>;
+  onUpdatePrinterStatus: (printerId: number, status: PrinterStatus) => Promise<void>;
 }
 
 export function ActivePrintsPanel({
@@ -41,6 +41,7 @@ export function ActivePrintsPanel({
   const [viewMode, setViewMode] = useState<'list' | 'calendar'>('list');
   const approved = bookings.filter((b) => b.status === 'approved');
   const calendarItems = useMemo(() => mapAdminBookingsToCalendarItems(bookings), [bookings]);
+  const printerNameMap = useMemo(() => new Map(printers.map((p) => [p.id, p.name])), [printers]);
 
   async function handleConfirmClose() {
     if (!pendingClose) return;
@@ -65,11 +66,11 @@ export function ActivePrintsPanel({
           <PrinterIcon className="h-4 w-4 text-blue-600" />
           <h3 className="font-display text-sm font-bold text-slate-900">สถานะเครื่องพิมพ์</h3>
         </div>
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
           {printers.map((p) => (
             <div key={p.id} className="rounded-xl border border-slate-200 bg-slate-50/80 p-3.5">
-              <p className="num-tabular text-xs font-bold text-slate-900">เครื่องที่ {p.id}</p>
-              <p className="num-tabular mb-2.5 text-[11px] font-medium text-slate-500">{p.tier_label}</p>
+              <p className="num-tabular truncate text-xs font-bold text-slate-900">{p.name}</p>
+              <p className="num-tabular mb-2.5 truncate text-[11px] font-medium text-slate-500">{p.tier_label}</p>
               <select
                 value={p.status}
                 onChange={(e) => onUpdatePrinterStatus(p.id, e.target.value as PrinterStatus)}
@@ -144,8 +145,16 @@ export function ActivePrintsPanel({
                 <div className="min-w-0 space-y-1.5">
                   <div className="flex flex-wrap items-center gap-2">
                     <p className="num-tabular text-sm font-bold text-slate-900">
-                      เครื่องที่ {b.printer_id} • {b.project_title}
+                      {b.printer_id
+                        ? (printerNameMap.get(b.printer_id) ?? `เครื่องที่ ${b.printer_id}`)
+                        : 'รอจัดสรร'}{' '}
+                      • {b.project_title}
                     </p>
+                    {b.project_name && (
+                      <span className="rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700">
+                        {b.project_name}
+                      </span>
+                    )}
                     <span className="rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-700">
                       {modeLabel}
                     </span>

@@ -1,7 +1,7 @@
 # -*- mode: python ; coding: utf-8 -*-
 
 import os
-from PyInstaller.utils.hooks import collect_data_files, collect_submodules
+from PyInstaller.utils.hooks import collect_submodules
 
 spec_dir = os.path.abspath(SPECPATH)
 monitor_dir = os.path.abspath(os.path.join(spec_dir, ".."))
@@ -11,24 +11,50 @@ bambulabs_repo = os.path.join(repo_root, "bambulabs_api-main")
 datas = [
     (os.path.join(monitor_dir, "assets"), "assets"),
 ]
-datas += collect_data_files("customtkinter")
 
 hiddenimports = [
-    "customtkinter",
+    "PySide6.QtCore",
+    "PySide6.QtGui",
+    "PySide6.QtWidgets",
     "paho.mqtt",
     "paho.mqtt.client",
     "paho.mqtt.enums",
     "paho.mqtt.reasoncodes",
     "paho.mqtt.properties",
-    "pystray",
-    "pystray._win32",
-    "PIL",
-    "PIL.Image",
-    "PIL.ImageTk",
-    "PIL._tkinter_finder",
     "httpx",
 ]
 hiddenimports += collect_submodules("bambulabs_api")
+
+excludes = [
+    "pytest",
+    "fastapi",
+    "gradio",
+    "pandas",
+    "numpy",
+    "tkinter",
+    "customtkinter",
+    "pystray",
+    "PySide6.QtWebEngineCore",
+    "PySide6.QtWebEngineWidgets",
+    "PySide6.QtWebEngineQuick",
+    "PySide6.QtMultimedia",
+    "PySide6.QtMultimediaWidgets",
+    "PySide6.QtQuick",
+    "PySide6.QtQuickWidgets",
+    "PySide6.QtQml",
+    "PySide6.Qt3DCore",
+    "PySide6.Qt3DRender",
+    "PySide6.QtCharts",
+    "PySide6.QtDataVisualization",
+    "PySide6.QtSql",
+    "PySide6.QtTest",
+    "PySide6.QtBluetooth",
+    "PySide6.QtNfc",
+    "PySide6.QtPositioning",
+    "PySide6.QtSensors",
+    "PySide6.QtSerialPort",
+    "PySide6.QtPdf",
+]
 
 a = Analysis(
     [os.path.join(monitor_dir, "app.py")],
@@ -39,7 +65,7 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=["pytest", "fastapi", "gradio", "pandas", "numpy"],
+    excludes=excludes,
     noarchive=False,
     optimize=0,
 )

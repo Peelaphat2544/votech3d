@@ -7,12 +7,15 @@ import { usePrinters } from '../hooks/usePrinters';
 import type {
   AcademicTerm,
   Booking,
+  BookingProject,
   PrinterStatus,
   UsageLog,
   UserRoleRecord,
 } from '../types/database';
 import { PendingQueuePanel } from '../components/admin/PendingQueuePanel';
 import { ActivePrintsPanel } from '../components/admin/ActivePrintsPanel';
+import { PrinterManagerPanel } from '../components/admin/PrinterManagerPanel';
+import { ProjectManagerPanel } from '../components/admin/ProjectManagerPanel';
 import { TermManagerPanel } from '../components/admin/TermManagerPanel';
 import { CsvExportPanel } from '../components/admin/CsvExportPanel';
 import { AdminTeamPanel } from '../components/admin/AdminTeamPanel';
@@ -24,14 +27,17 @@ import {
   ClockIcon,
   CsvExportIcon,
   PrinterIcon,
+  SlicerLayersIcon,
   UserAdminIcon,
 } from '../components/icons/SvgIcons';
 
-type AdminTab = 'pending' | 'active' | 'terms' | 'csv' | 'admins' | 'guide';
+type AdminTab = 'pending' | 'active' | 'printers' | 'projects' | 'terms' | 'csv' | 'admins' | 'guide';
 
 const VALID_ADMIN_TABS: readonly AdminTab[] = [
   'pending',
   'active',
+  'printers',
+  'projects',
   'terms',
   'csv',
   'admins',
@@ -51,6 +57,7 @@ export function AdminPage() {
   const [tab, setTab] = useState<AdminTab>(() => parseAdminTabParam(searchParams.get('tab')));
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [usageLogs, setUsageLogs] = useState<UsageLog[]>([]);
+  const [projects, setProjects] = useState<BookingProject[]>([]);
   const [terms, setTerms] = useState<AcademicTerm[]>([]);
   const [adminMembers, setAdminMembers] = useState<UserRoleRecord[]>([]);
   const [notice, setNotice] = useState<{ type: 'success' | 'warning'; text: string } | null>(null);
@@ -77,20 +84,23 @@ export function AdminPage() {
   }
 
   async function fetchAdminData() {
-    const [{ data: bData }, { data: tData }, { data: mData }, { data: logData }] = await Promise.all([
-      supabase.from('bookings').select('*').order('created_at', { ascending: false }),
-      supabase.from('academic_terms').select('*').order('start_date', { ascending: false }),
-      supabase
-        .from('users_role')
-        .select('*')
-        .in('role', ['owner', 'admin'])
-        .order('created_at', { ascending: true }),
-      supabase.from('usage_logs').select('*').order('created_at', { ascending: false }),
-    ]);
+    const [{ data: bData }, { data: tData }, { data: mData }, { data: logData }, { data: projData }] =
+      await Promise.all([
+        supabase.from('bookings').select('*').order('created_at', { ascending: false }),
+        supabase.from('academic_terms').select('*').order('start_date', { ascending: false }),
+        supabase
+          .from('users_role')
+          .select('*')
+          .in('role', ['owner', 'admin'])
+          .order('created_at', { ascending: true }),
+        supabase.from('usage_logs').select('*').order('created_at', { ascending: false }),
+        supabase.from('booking_projects').select('*').order('created_at', { ascending: true }),
+      ]);
     setBookings((bData as Booking[]) ?? []);
     setTerms((tData as AcademicTerm[]) ?? []);
     setAdminMembers((mData as UserRoleRecord[]) ?? []);
     setUsageLogs((logData as UsageLog[]) ?? []);
+    setProjects((projData as BookingProject[]) ?? []);
   }
 
   useEffect(() => {
@@ -101,7 +111,7 @@ export function AdminPage() {
     bookingId: string,
     payload: {
       estimated_minutes: number;
-      printer_id: 1 | 2 | 3 | 4;
+      printer_id: number;
       start_time: string;
       buffer_minutes: number;
     }
@@ -185,7 +195,7 @@ export function AdminPage() {
     await fetchAdminData();
   }
 
-  async function handleUpdatePrinterStatus(printerId: 1 | 2 | 3 | 4, status: PrinterStatus) {
+  async function handleUpdatePrinterStatus(printerId: number, status: PrinterStatus) {
     await supabase.from('printers').update({ status }).eq('id', printerId);
     await refreshPrinters();
   }
@@ -241,6 +251,8 @@ export function AdminPage() {
   const tabs: Array<{ id: AdminTab; label: string; count?: number; icon: typeof ClockIcon }> = [
     { id: 'pending', label: 'คิวรออนุมัติ', count: pendingCount, icon: ClockIcon },
     { id: 'active', label: 'ตารางพิมพ์', icon: PrinterIcon },
+    { id: 'printers', label: 'เครื่องพิมพ์', count: printers.length, icon: PrinterIcon },
+    { id: 'projects', label: 'โครงการ/รายวิชา', count: projects.length, icon: SlicerLayersIcon },
     { id: 'terms', label: 'ภาคเรียน', icon: CalendarIcon },
     { id: 'csv', label: 'ส่งออก CSV', icon: CsvExportIcon },
     { id: 'admins', label: 'ผู้ดูแลระบบ', count: adminMembers.length, icon: UserAdminIcon },
@@ -331,8 +343,31 @@ export function AdminPage() {
             onUpdatePrinterStatus={handleUpdatePrinterStatus}
           />
         )}
+        {tab === 'printers' && (
+          <PrinterManagerPanel
+            printers={printers}
+            bookings={bookings}
+            onRefreshPrinters={refreshPrinters}
+            onNotify={setNotice}
+          />
+        )}
+        {tab === 'projects' && (
+          <ProjectManagerPanel
+            projects={projects}
+            adminMembers={adminMembers}
+            onRefresh={fetchAdminData}
+            onNotify={setNotice}
+          />
+        )}
         {tab === 'terms' && <TermManagerPanel terms={terms} onRefresh={fetchAdminData} />}
-        {tab === 'csv' && <CsvExportPanel bookings={bookings} usageLogs={usageLogs} terms={terms} />}
+        {tab === 'csv' && (
+          <CsvExportPanel
+            bookings={bookings}
+            usageLogs={usageLogs}
+            terms={terms}
+            printers={printers}
+          />
+        )}
         {tab === 'admins' && (
           <AdminTeamPanel
             members={adminMembers}

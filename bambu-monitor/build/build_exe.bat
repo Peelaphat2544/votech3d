@@ -32,7 +32,7 @@ if errorlevel 1 (
 )
 
 echo [4/6] Running syntax check and unit tests inside .venv...
-"%VENV_PYTHON%" -m py_compile "%MONITOR_DIR%\__init__.py" "%MONITOR_DIR%\_paths.py" "%MONITOR_DIR%\config.py" "%MONITOR_DIR%\mapper.py" "%MONITOR_DIR%\supabase_sync.py" "%MONITOR_DIR%\worker.py" "%MONITOR_DIR%\tray.py" "%MONITOR_DIR%\app.py" "%MONITOR_DIR%\tests\test_mapper_and_sync.py"
+"%VENV_PYTHON%" -m py_compile "%MONITOR_DIR%\__init__.py" "%MONITOR_DIR%\_paths.py" "%MONITOR_DIR%\config.py" "%MONITOR_DIR%\mapper.py" "%MONITOR_DIR%\supabase_sync.py" "%MONITOR_DIR%\worker.py" "%MONITOR_DIR%\tray.py" "%MONITOR_DIR%\theme_qss.py" "%MONITOR_DIR%\settings_dialog.py" "%MONITOR_DIR%\app.py" "%MONITOR_DIR%\tests\test_mapper_and_sync.py"
 if errorlevel 1 (
   echo [ERROR] Python syntax check failed.
   exit /b 1

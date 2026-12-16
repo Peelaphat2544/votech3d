@@ -1,5 +1,6 @@
 import { useState, type CSSProperties } from 'react';
 import { useAuth } from '../hooks/useAuth';
+import { usePrinters } from '../hooks/usePrinters';
 import { useMyBookings } from '../hooks/useQueue';
 import {
   deleteBookingDriveFiles,
@@ -59,6 +60,8 @@ function hasAttachedFiles(booking: Booking): boolean {
 export function MyBookingsPage() {
   const { user } = useAuth();
   const { bookings, loading, refresh } = useMyBookings(user?.id);
+  const { printers } = usePrinters();
+  const printerNameMap = new Map(printers.map((p) => [p.id, p.name]));
   const [busyId, setBusyId] = useState<string | null>(null);
   const [hidingAll, setHidingAll] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -255,7 +258,9 @@ export function MyBookingsPage() {
                     .join(' • ')
                 : 'ยังไม่ได้กำหนดวันเวลา';
 
-            const printerPrimary = b.printer_id ? `เครื่องพิมพ์ที่ ${b.printer_id}` : 'รอจัดสรรเครื่องพิมพ์';
+            const printerPrimary = b.printer_id
+              ? (printerNameMap.get(b.printer_id) ?? `เครื่องพิมพ์ที่ ${b.printer_id}`)
+              : 'รอจัดสรรเครื่องพิมพ์';
             const printerSecondary = b.estimated_minutes
               ? `${modeLabel} • ${b.estimated_minutes} นาที`
               : modeLabel;
@@ -296,6 +301,11 @@ export function MyBookingsPage() {
                       <span className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-xs font-semibold text-slate-600">
                         {modeLabel}
                       </span>
+                      {b.project_name && (
+                        <span className="rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 text-xs font-semibold text-indigo-700">
+                          {b.project_name}
+                        </span>
+                      )}
                     </div>
 
                     <h2 className="font-display-tight break-words text-lg font-bold text-slate-900 sm:text-xl">
