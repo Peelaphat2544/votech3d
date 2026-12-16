@@ -1,4 +1,3 @@
-import { lazy, Suspense } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider } from './hooks/useAuth';
 import { AppShell } from './components/layout/AppShell';
@@ -8,8 +7,6 @@ import { DashboardPage } from './pages/DashboardPage';
 import { BookPage } from './pages/BookPage';
 import { MyBookingsPage } from './pages/MyBookingsPage';
 import { AdminPage } from './pages/AdminPage';
-
-const MonitorEditorPage = lazy(() => import('./pages/MonitorEditorPage'));
 
 export function App() {
   return (
@@ -47,16 +44,6 @@ export function App() {
               element={
                 <ProtectedRoute requireAdmin>
                   <AdminPage />
-                </ProtectedRoute>
-              }
-            />
-            <Route
-              path="/monitor"
-              element={
-                <ProtectedRoute requireAdmin>
-                  <Suspense fallback={<div className="p-8 text-center text-sm text-slate-500">กำลังโหลดหน้าต่าง Monitor...</div>}>
-                    <MonitorEditorPage />
-                  </Suspense>
                 </ProtectedRoute>
               }
             />
